@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "ironsidexxvi.notch",
+  "name": "Display Notch",
+  "version": "1.0.0",
+  "author": "IronsideXXVI",
+  "description": "Toggle Apple Silicon hardware notch-free display mode on demand",
+  "kinds": ["service", "bar-widget"],
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Display Notch",
+    "description": "Toggle hardware notch-free screen sizing on Apple Silicon MacBooks",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "showOsd": true,
+      "hideWhenUnsupported": true
+    },
+    "schema": [
+      { "key": "showOsd", "type": "boolean", "label": "Show OSD feedback on toggle" },
+      { "key": "hideWhenUnsupported", "type": "boolean", "label": "Hide widget when no notched display is present" }
+    ]
+  }
+}
