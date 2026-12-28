@@ -9,25 +9,19 @@ SHARE_DIR="${OMARCHY_NOTCH_SHARE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/omarc
 HYPR_DIR="${OMARCHY_NOTCH_HYPR_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/hypr}"
 PLUGIN_DIR="${OMARCHY_NOTCH_PLUGIN_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/ironsidexxvi.notch}"
 
-PUT_ON_BAR=0
 ADD_KEYBIND=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --bar)
-      PUT_ON_BAR=1
-      shift
-      ;;
     --keybind)
       ADD_KEYBIND=1
       shift
       ;;
     -h|--help)
       cat <<'EOF'
-Usage: install.sh [--bar] [--keybind]
+Usage: install.sh [--keybind]
 
 Options:
-  --bar      Add the ironsidexxvi.notch widget to the Omarchy bar (right section)
   --keybind  Add SUPER + ALT + N keybinding to ~/.config/hypr/bindings.lua
 EOF
       exit 0
@@ -63,14 +57,12 @@ if [[ -f "${HYPRLAND_LUA}" ]]; then
   fi
 fi
 
-# 4. Install Omarchy shell plugin as a real directory copy (NEVER a symlink)
+# 4. Install Omarchy shell service plugin as a clean non-symlinked directory copy
 if [[ -f "${REPO_ROOT}/manifest.json" ]]; then
-  if [[ -L "${PLUGIN_DIR}" ]]; then
-    rm -f "${PLUGIN_DIR}"
-  fi
+  rm -rf "${PLUGIN_DIR}"
   mkdir -p "${PLUGIN_DIR}/i18n"
 
-  for f in manifest.json Service.qml BarWidget.qml PlainText.qml Model.js; do
+  for f in manifest.json Service.qml Model.js; do
     if [[ -f "${REPO_ROOT}/${f}" ]]; then
       install -m 0644 "${REPO_ROOT}/${f}" "${PLUGIN_DIR}/${f}"
     fi
@@ -83,7 +75,7 @@ if [[ -f "${REPO_ROOT}/manifest.json" ]]; then
     done
   fi
 
-  echo "[omarchy-notch] Installed Omarchy shell plugin to ${PLUGIN_DIR}"
+  echo "[omarchy-notch] Installed Omarchy shell service plugin to ${PLUGIN_DIR}"
 
   if command -v omarchy >/dev/null 2>&1; then
     omarchy plugin validate "${PLUGIN_DIR}"
@@ -96,7 +88,7 @@ if [[ "${ADD_KEYBIND}" -eq 1 ]]; then
   if [[ -f "${BINDINGS_LUA}" ]]; then
     if ! grep -q 'omarchy-notch' "${BINDINGS_LUA}"; then
       cp "${BINDINGS_LUA}" "${BINDINGS_LUA}.bak.$(date +%s)"
-      printf '\n-- Display Notch toggle\no.bind("SUPER + ALT + N", "Toggle display notch", "omarchy-notch toggle")\n' >> "${BINDINGS_LUA}"
+      printf '\n-- Display Notch toggle (fullscreen only)\no.bind("SUPER + ALT + N", "Toggle display notch", "omarchy-notch toggle")\n' >> "${BINDINGS_LUA}"
       echo "[omarchy-notch] Added SUPER + ALT + N binding to ${BINDINGS_LUA}"
     else
       echo "[omarchy-notch] Binding already present in ${BINDINGS_LUA}"
@@ -114,18 +106,16 @@ if command -v hyprctl >/dev/null 2>&1 && hyprctl version -j >/dev/null 2>&1; the
   echo "[omarchy-notch] Loaded ${SO_PATH} into running Hyprland"
 fi
 
-# 7. Rescan & enable Omarchy shell plugin
+# 7. Rescan & enable Omarchy shell service plugin (cleanly removing any legacy bar placement)
+if command -v omarchy >/dev/null 2>&1; then
+  omarchy plugin disable ironsidexxvi.notch >/dev/null 2>&1 || true
+fi
 if command -v omarchy-shell >/dev/null 2>&1; then
   omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
   omarchy-shell shell reloadPlugins >/dev/null 2>&1 || true
 fi
-
 if command -v omarchy >/dev/null 2>&1; then
-  if [[ "${PUT_ON_BAR}" -eq 1 ]]; then
-    omarchy plugin enable ironsidexxvi.notch --section right || true
-  else
-    omarchy plugin enable ironsidexxvi.notch || true
-  fi
+  omarchy plugin enable ironsidexxvi.notch || true
 fi
 
 echo "[omarchy-notch] Installation complete."

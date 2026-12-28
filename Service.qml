@@ -13,7 +13,9 @@ Item {
   property bool initialized: false
   property bool pluginLoaded: false
   property bool supported: false
+  property bool notchEnabled: false
   property bool notchHidden: false
+  property bool inFullscreen: false
   property string monitorName: ""
   property int notchRows: 0
   property int activeWidth: 0
@@ -47,19 +49,23 @@ Item {
 
   function applyParsedStatus(rawText, allowOsd) {
     var prevInitialized = root.initialized
-    var prevHidden = root.notchHidden
+    var prevEnabled = root.notchEnabled
     var parsed = Model.parseStatusJson(rawText)
 
     root.lastRawJson = parsed.pluginLoaded ? String(rawText || "{}").trim() : JSON.stringify({
       supported: false,
       pluginLoaded: false,
+      enabled: false,
       notchHidden: false,
+      inFullscreen: false,
       reason: parsed.reason
     })
 
     root.pluginLoaded = parsed.pluginLoaded
     root.supported = parsed.supported
+    root.notchEnabled = parsed.enabled
     root.notchHidden = parsed.notchHidden
+    root.inFullscreen = parsed.inFullscreen
     root.monitorName = parsed.monitor
     root.notchRows = parsed.notchRows
     root.activeWidth = parsed.activeWidth
@@ -81,8 +87,10 @@ Item {
 
     root.stateUpdated()
 
-    if (allowOsd && prevInitialized && root.supported && root.showOsd && prevHidden !== root.notchHidden) {
-      root.showToggleOsd(root.notchHidden)
+    // Only fire the OSD pill when the user's sticky setting itself changes,
+    // not on every automatic enter/exit fullscreen transition.
+    if (allowOsd && prevInitialized && root.supported && root.showOsd && prevEnabled !== root.notchEnabled) {
+      root.showToggleOsd(root.notchEnabled)
     }
 
     if (!root.pluginLoaded && !root.abiNotified) {
@@ -175,11 +183,25 @@ Item {
     }
   }
 
+  function applyActionResponse(rawText) {
+    var raw = String(rawText || "").trim()
+    try {
+      var parsed = JSON.parse(raw)
+      if (parsed && parsed.ok === false && parsed.reason === "not_fullscreen") {
+        root.inFullscreen = false
+        return
+      }
+    } catch (e) {
+      // Fall through to standard parser
+    }
+    root.applyParsedStatus(raw, true)
+  }
+
   Process {
     id: actionProc
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.applyParsedStatus(text, true)
+      onStreamFinished: root.applyActionResponse(text)
     }
     onExited: function() {
       root.busy = false
@@ -222,14 +244,18 @@ Item {
     target: "ironsidexxvi.notch"
 
     function toggle(): string {
-      var expected = !root.notchHidden
+      if (!root.supported) return "unsupported"
+      if (!root.inFullscreen) return "not_fullscreen"
+      var expected = !root.notchEnabled
       root.toggle()
-      return root.supported ? (expected ? "hidden" : "shown") : "unsupported"
+      return expected ? "hidden" : "shown"
     }
 
     function hide(): string {
+      if (!root.supported) return "unsupported"
+      if (!root.inFullscreen) return "not_fullscreen"
       root.hideNotch()
-      return root.supported ? "hidden" : "unsupported"
+      return "hidden"
     }
 
     function show(): string {
