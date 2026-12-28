@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -348,6 +349,68 @@ inline float computeCleanScale(float requestedScale, int width, int height) {
     }
 
     return static_cast<float>(static_cast<double>(bestK) / 120.0);
+}
+
+inline std::filesystem::path defaultStateFilePath() {
+    if (const char* xdgState = std::getenv("XDG_STATE_HOME"); xdgState && xdgState[0] != '\0')
+        return std::filesystem::path(xdgState) / "omarchy-notch" / "state.json";
+    if (const char* home = std::getenv("HOME"); home && home[0] != '\0')
+        return std::filesystem::path(home) / ".local" / "state" / "omarchy-notch" / "state.json";
+    return {};
+}
+
+inline bool loadPersistedEnabled(const std::filesystem::path& statePath) {
+    if (statePath.empty())
+        return false;
+    auto content = readTextFile(statePath);
+    if (!content.has_value())
+        return false;
+
+    // Minimal, strict parser for {"enabled":true} / {"enabled":false}
+    const std::string& s = *content;
+    const size_t keyPos = s.find("\"enabled\"");
+    if (keyPos == std::string::npos)
+        return false;
+    const size_t colonPos = s.find(':', keyPos + 9);
+    if (colonPos == std::string::npos)
+        return false;
+
+    size_t valPos = colonPos + 1;
+    while (valPos < s.size() && std::isspace(static_cast<unsigned char>(s[valPos])))
+        ++valPos;
+
+    return s.compare(valPos, 4, "true") == 0;
+}
+
+inline bool savePersistedEnabled(const std::filesystem::path& statePath, bool enabled) {
+    if (statePath.empty())
+        return false;
+
+    std::error_code ec;
+    const auto parent = statePath.parent_path();
+    if (!parent.empty()) {
+        std::filesystem::create_directories(parent, ec);
+        if (ec)
+            return false;
+    }
+
+    const auto tmpPath = statePath.string() + ".tmp";
+    {
+        std::ofstream ofs(tmpPath, std::ios::trunc);
+        if (!ofs.is_open())
+            return false;
+        ofs << (enabled ? "{\"enabled\":true}\n" : "{\"enabled\":false}\n");
+        ofs.flush();
+        if (!ofs.good())
+            return false;
+    }
+
+    std::filesystem::rename(tmpPath, statePath, ec);
+    if (ec) {
+        std::filesystem::remove(tmpPath, ec);
+        return false;
+    }
+    return true;
 }
 
 } // namespace OmarchyNotch

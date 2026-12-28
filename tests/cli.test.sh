@@ -110,7 +110,7 @@ if [[ "$1" == "-j" && "$2" == "notch" ]]; then
   esac
 
   cat <<JSON
-{"supported":true,"monitor":"${MONITOR}","state":"${STATE}","notchHidden":${HIDDEN},"inFullscreen":true,"notchRows":74,"source":"sysfs_cutout_geometry","fullMode":{"width":3024,"height":1964,"refreshRate":120.00},"notchFreeMode":{"width":3024,"height":1890,"refreshRate":120.00},"activeMode":{"width":3024,"height":${ACT_H},"refreshRate":120.00},"logicalSize":{"width":1512,"height":${LOG_H}},"scale":2.0000,"bitdepth":10,"colorManagement":"hdr","vrr":false}
+{"supported":true,"monitor":"${MONITOR}","enabled":${HIDDEN},"state":"${STATE}","notchHidden":${HIDDEN},"inFullscreen":true,"notchRows":74,"source":"sysfs_cutout_geometry","fullMode":{"width":3024,"height":1964,"refreshRate":120.00},"notchFreeMode":{"width":3024,"height":1890,"refreshRate":120.00},"activeMode":{"width":3024,"height":${ACT_H},"refreshRate":120.00},"logicalSize":{"width":1512,"height":${LOG_H}},"scale":2.0000,"bitdepth":10,"colorManagement":"hdr","vrr":false}
 JSON
   exit 0
 fi
@@ -152,7 +152,8 @@ assert_contains "-j notch hide eDP-2" "$(cat "${MOCK_LOG_FILE}")" "monitor arg f
 # Test 6: status human-readable output
 out="$(MOCK_MODE=hidden "${CLI}" status)"
 assert_contains "Monitor:          eDP-1" "$out" "status monitor line"
-assert_contains "State:            hidden" "$out" "status hidden line"
+assert_contains "Setting:          on" "$out" "status setting line"
+assert_contains "Active state:     hidden" "$out" "status hidden line"
 assert_contains "3024x1890@120Hz" "$out" "status active mode"
 
 # Test 7: status --json

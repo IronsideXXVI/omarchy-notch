@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -254,6 +255,27 @@ void testDetectNotchRowsMockSysfs() {
     fs::remove_all(tmpRoot);
 }
 
+void testStatePersistence() {
+    namespace fs = std::filesystem;
+    const auto tmpRoot   = fs::temp_directory_path() / "omarchy-notch-test-state";
+    const auto stateFile = tmpRoot / "state.json";
+    fs::remove_all(tmpRoot);
+
+    CHECK(!loadPersistedEnabled(stateFile));
+    CHECK(savePersistedEnabled(stateFile, true));
+    CHECK(loadPersistedEnabled(stateFile));
+    CHECK(savePersistedEnabled(stateFile, false));
+    CHECK(!loadPersistedEnabled(stateFile));
+
+    // Malformed content safely returns false
+    {
+        std::ofstream(stateFile) << "not json at all\n";
+    }
+    CHECK(!loadPersistedEnabled(stateFile));
+
+    fs::remove_all(tmpRoot);
+}
+
 } // namespace
 
 int main() {
@@ -261,6 +283,7 @@ int main() {
     testMakeNotchFreeTwinAndComparison();
     testComputeCleanScale();
     testDetectNotchRowsMockSysfs();
+    testStatePersistence();
 
     if (g_failures > 0) {
         std::cerr << g_failures << " test assertion(s) failed.\n";

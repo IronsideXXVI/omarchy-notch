@@ -13,6 +13,7 @@ Item {
   property bool initialized: false
   property bool pluginLoaded: false
   property bool supported: false
+  property bool notchEnabled: false
   property bool notchHidden: false
   property bool inFullscreen: false
   property string monitorName: ""
@@ -48,18 +49,21 @@ Item {
 
   function applyParsedStatus(rawText, allowOsd) {
     var prevInitialized = root.initialized
-    var prevHidden = root.notchHidden
+    var prevEnabled = root.notchEnabled
     var parsed = Model.parseStatusJson(rawText)
 
     root.lastRawJson = parsed.pluginLoaded ? String(rawText || "{}").trim() : JSON.stringify({
       supported: false,
       pluginLoaded: false,
+      enabled: false,
       notchHidden: false,
+      inFullscreen: false,
       reason: parsed.reason
     })
 
     root.pluginLoaded = parsed.pluginLoaded
     root.supported = parsed.supported
+    root.notchEnabled = parsed.enabled
     root.notchHidden = parsed.notchHidden
     root.inFullscreen = parsed.inFullscreen
     root.monitorName = parsed.monitor
@@ -83,8 +87,10 @@ Item {
 
     root.stateUpdated()
 
-    if (allowOsd && prevInitialized && root.supported && root.showOsd && prevHidden !== root.notchHidden) {
-      root.showToggleOsd(root.notchHidden)
+    // Only fire the OSD pill when the user's sticky setting itself changes,
+    // not on every automatic enter/exit fullscreen transition.
+    if (allowOsd && prevInitialized && root.supported && root.showOsd && prevEnabled !== root.notchEnabled) {
+      root.showToggleOsd(root.notchEnabled)
     }
 
     if (!root.pluginLoaded && !root.abiNotified) {
@@ -239,8 +245,8 @@ Item {
 
     function toggle(): string {
       if (!root.supported) return "unsupported"
-      if (!root.notchHidden && !root.inFullscreen) return "not_fullscreen"
-      var expected = !root.notchHidden
+      if (!root.inFullscreen) return "not_fullscreen"
+      var expected = !root.notchEnabled
       root.toggle()
       return expected ? "hidden" : "shown"
     }

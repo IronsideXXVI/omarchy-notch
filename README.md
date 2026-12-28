@@ -7,11 +7,11 @@ On the normal desktop (whenever the notch-aware Omarchy top bar is showing), you
 - **Full panel** (e.g., `3024×1964@120Hz` on 14" MacBook Pro) — ideal for videos and games.
 - **Notch-free** (e.g., `3024×1890@120Hz`, exact `16:10`) — resizes the real display scanout flush below the notch and leaves the notch band completely off / pitch black in hardware, so fullscreen app headers, tab bars, and toolbars never hide behind the camera notch.
 
-Exiting fullscreen, closing the fullscreen window, or switching to a non-fullscreen workspace **automatically restores** normal full-panel mode with zero flicker.
+Your toggle setting stays active across fullscreen transitions and reboots: leaving fullscreen (back to tiled or switching workspaces) seamlessly returns to the normal full panel while keeping the setting enabled, and re-entering fullscreen automatically re-engages notch-free mode without toggling again.
 
 ## Highlights
 
-- **Fullscreen-only by design** — cannot be invoked while the bar is visible; automatically reverts to normal full panel as soon as you leave fullscreen.
+- **Fullscreen-only, sticky preference** — toggleable only while in true fullscreen; automatically engages whenever you enter fullscreen if enabled, and returns to normal full panel whenever the bar is showing (persisted in `~/.local/state/omarchy-notch/state.json`).
 - **True hardware pixel-off black strip** — uses Apple DCP's native notch-free twin scanout timing (`dst_y = notch_rows`), turning off the notch rows in hardware rather than faking it with a software overlay.
 - **Zero flicker, zero modeset** — switches via the kernel's `apple_connector_mode_fastset()` path; the CRTC stays active and the display never blanks.
 - **Zero root privileges at runtime** — runs entirely in user space via a lightweight Hyprland C++ plugin (`omarchy-notch-hypr.so`) + headless Omarchy shell service (`ironsidexxvi.notch`) + `omarchy-notch` CLI.

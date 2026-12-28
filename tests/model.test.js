@@ -21,6 +21,7 @@ test("parseStatusJson parses valid hidden state", () => {
     supported: true,
     monitor: "eDP-1",
     state: "hidden",
+    enabled: true,
     notchHidden: true,
     inFullscreen: true,
     notchRows: 74,
@@ -37,6 +38,7 @@ test("parseStatusJson parses valid hidden state", () => {
   const s = Model.parseStatusJson(payload);
   assert.equal(s.pluginLoaded, true);
   assert.equal(s.supported, true);
+  assert.equal(s.enabled, true);
   assert.equal(s.notchHidden, true);
   assert.equal(s.inFullscreen, true);
   assert.equal(s.monitor, "eDP-1");

@@ -195,7 +195,8 @@ cmd_status() {
   printf '%s' "$payload" | jq -r '
     def fmtnum: ((. * 1000 | round) / 1000);
     "Monitor:          \(.monitor)",
-    "State:            \(.state) (\(if .notchHidden then "notch-free 16:10" else "full panel" end))",
+    "Setting:          \(if .enabled then "on (notch-free in fullscreen)" else "off (full panel)" end)",
+    "Active state:     \(.state) (\(if .notchHidden then "notch-free 16:10" else "full panel" end))",
     "Fullscreen:       \(if .inFullscreen then "yes" else "no" end)",
     "Notch height:     \(.notchRows) px",
     "Active mode:      \(.activeMode.width)x\(.activeMode.height)@\(.activeMode.refreshRate | fmtnum)Hz",
