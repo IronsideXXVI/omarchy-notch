@@ -1,0 +1,22 @@
+# Build artifacts
+build/
+*.o
+*.so
+*.a
+*.d
+compile_commands.json
+
+# Temporary previews & test outputs
+*.png
+!preview.png
+*.log
+.cache/
+
+# Local environment & secrets
+.env
+.env.*
+
+# Editor / OS
+.DS_Store
+*.swp
+*~
