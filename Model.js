@@ -41,7 +41,9 @@ function defaultStatus(pluginLoaded, reason) {
   return {
     pluginLoaded: !!pluginLoaded,
     supported: false,
+    enabled: false,
     notchHidden: false,
+    inFullscreen: false,
     monitor: "",
     notchRows: 0,
     activeWidth: 0,
@@ -96,7 +98,9 @@ function parseStatusJson(rawText) {
   return {
     pluginLoaded: true,
     supported: true,
+    enabled: parsed.enabled === true,
     notchHidden: parsed.notchHidden === true || parsed.state === "hidden",
+    inFullscreen: parsed.inFullscreen === true,
     monitor: sanitizePlainText(parsed.monitor || "", 32),
     notchRows: clampInt(parsed.notchRows, 0, 2048, 0),
     activeWidth: clampInt(activeMode.width, 0, 32768, 0),

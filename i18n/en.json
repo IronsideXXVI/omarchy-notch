@@ -1,31 +1,7 @@
 {
   "title": "Display Notch",
-  "mode.notchFree": "Notch-free (16:10)",
-  "mode.fullPanel": "Full panel",
-  "mode.unsupported": "Not supported",
-  "mode.pluginUnavailable": "Plugin not loaded",
-  "tooltip.hidden": "Display notch hidden · %1 (click to show full panel, right-click for details)",
-  "tooltip.shown": "Display notch active · %1 (click to hide notch, right-click for details)",
-  "tooltip.unsupported": "No notched Apple Silicon display detected",
-  "tooltip.pluginUnavailable": "Hyprland notch plugin not loaded (right-click to rebuild)",
   "osd.hidden": "Notch hidden · 16:10",
   "osd.shown": "Full display",
-  "popup.resolutionLabel": "Resolution",
-  "popup.resolutionValue": "%1 (%2 logical)",
-  "popup.notchBandLabel": "Notch strip",
-  "popup.notchBandOff": {
-    "one": "%1 px hardware off",
-    "other": "%1 px hardware off"
-  },
-  "popup.notchBandActive": {
-    "one": "%1 px active",
-    "other": "%1 px active"
-  },
-  "popup.displayLabel": "Display",
-  "popup.pluginMissingHint": "Hyprland plugin needs a rebuild after a Hyprland update.",
-  "action.showFull": "Switch to Full Panel",
-  "action.hideNotch": "Switch to Notch-Free",
-  "action.rebuild": "Rebuild Plugin",
   "notify.abiTitle": "Display Notch needs rebuild",
   "notify.abiBody": "Hyprland was updated. Run 'omarchy-notch rebuild' to re-enable notch toggling."
 }
