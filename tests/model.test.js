@@ -22,6 +22,7 @@ test("parseStatusJson parses valid hidden state", () => {
     monitor: "eDP-1",
     state: "hidden",
     notchHidden: true,
+    inFullscreen: true,
     notchRows: 74,
     fullMode: { width: 3024, height: 1964, refreshRate: 120.0 },
     notchFreeMode: { width: 3024, height: 1890, refreshRate: 120.0 },
@@ -37,6 +38,7 @@ test("parseStatusJson parses valid hidden state", () => {
   assert.equal(s.pluginLoaded, true);
   assert.equal(s.supported, true);
   assert.equal(s.notchHidden, true);
+  assert.equal(s.inFullscreen, true);
   assert.equal(s.monitor, "eDP-1");
   assert.equal(s.notchRows, 74);
   assert.equal(s.activeWidth, 3024);

@@ -14,6 +14,7 @@ Item {
   property bool pluginLoaded: false
   property bool supported: false
   property bool notchHidden: false
+  property bool inFullscreen: false
   property string monitorName: ""
   property int notchRows: 0
   property int activeWidth: 0
@@ -60,6 +61,7 @@ Item {
     root.pluginLoaded = parsed.pluginLoaded
     root.supported = parsed.supported
     root.notchHidden = parsed.notchHidden
+    root.inFullscreen = parsed.inFullscreen
     root.monitorName = parsed.monitor
     root.notchRows = parsed.notchRows
     root.activeWidth = parsed.activeWidth
@@ -175,11 +177,25 @@ Item {
     }
   }
 
+  function applyActionResponse(rawText) {
+    var raw = String(rawText || "").trim()
+    try {
+      var parsed = JSON.parse(raw)
+      if (parsed && parsed.ok === false && parsed.reason === "not_fullscreen") {
+        root.inFullscreen = false
+        return
+      }
+    } catch (e) {
+      // Fall through to standard parser
+    }
+    root.applyParsedStatus(raw, true)
+  }
+
   Process {
     id: actionProc
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.applyParsedStatus(text, true)
+      onStreamFinished: root.applyActionResponse(text)
     }
     onExited: function() {
       root.busy = false
@@ -222,14 +238,18 @@ Item {
     target: "ironsidexxvi.notch"
 
     function toggle(): string {
+      if (!root.supported) return "unsupported"
+      if (!root.notchHidden && !root.inFullscreen) return "not_fullscreen"
       var expected = !root.notchHidden
       root.toggle()
-      return root.supported ? (expected ? "hidden" : "shown") : "unsupported"
+      return expected ? "hidden" : "shown"
     }
 
     function hide(): string {
+      if (!root.supported) return "unsupported"
+      if (!root.inFullscreen) return "not_fullscreen"
       root.hideNotch()
-      return root.supported ? "hidden" : "unsupported"
+      return "hidden"
     }
 
     function show(): string {

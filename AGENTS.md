@@ -39,10 +39,8 @@ ctest --test-dir hypr-plugin/build --output-on-failure
 node --test tests/*.test.js
 bash tests/cli.test.sh
 
-# 3. Validate Omarchy shell plugin & inspect widget render
+# 3. Validate Omarchy shell service plugin
 omarchy plugin validate .
-omarchy agent look plugin .
-omarchy agent look plugin . --set notchHidden=true
 
 # 4. Validate Hyprland config if any ~/.config/hypr/*.lua file was touched
 hyprctl reload && hyprctl configerrors

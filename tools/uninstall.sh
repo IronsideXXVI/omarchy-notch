@@ -17,10 +17,9 @@ if command -v hyprctl >/dev/null 2>&1 && hyprctl version -j >/dev/null 2>&1; the
   fi
 fi
 
-# 2. Disable shell plugin & remove bar widget if placed
+# 2. Disable shell plugin
 if command -v omarchy >/dev/null 2>&1; then
   omarchy plugin disable ironsidexxvi.notch >/dev/null 2>&1 || true
-  omarchy bar remove ironsidexxvi.notch >/dev/null 2>&1 || true
 fi
 
 # 3. Remove Hyprland loader & hyprland.lua require line

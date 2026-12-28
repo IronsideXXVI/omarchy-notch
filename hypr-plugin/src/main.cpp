@@ -9,6 +9,7 @@
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/helpers/CMType.hpp>
 
@@ -55,6 +56,7 @@ std::vector<CHyprSignalListener>         g_listeners;
 SP<IPC::Socket1::SCommand>               g_hyprctlCmd;
 bool                                     g_applyingRule = false;
 bool                                     g_reapplyQueued = false;
+bool                                     g_fullscreenReconcileQueued = false;
 
 std::string jsonEscape(std::string_view s) {
     std::string out;
@@ -225,6 +227,12 @@ void scanAllMonitors() {
         ensureTwinModesForMonitor(m);
 }
 
+bool isMonitorInFullscreen(const PHLMONITOR& monitor) {
+    if (!monitor || !Fullscreen::controller())
+        return false;
+    return Fullscreen::controller()->hasFullscreen(monitor);
+}
+
 bool isCurrentlyHidden(const PHLMONITOR& monitor, const NotchMonitorState& state) {
     if (!monitor || !state.hasFullMode)
         return false;
@@ -277,16 +285,17 @@ MonitorTarget resolveTarget(const std::string& requestedName) {
 }
 
 struct SwitchResult {
-    bool        ok          = false;
-    bool        unsupported = false;
-    bool        hidden      = false;
+    bool        ok            = false;
+    bool        unsupported   = false;
+    bool        notFullscreen = false;
+    bool        hidden        = false;
     std::string message;
 };
 
 SwitchResult setNotchHidden(const std::string& requestedMonitor, bool hide, bool forceRuleSync = false) {
     auto target = resolveTarget(requestedMonitor);
     if (!target.monitor || !target.state) {
-        return {.ok = false, .unsupported = target.unsupported, .hidden = false, .message = target.error};
+        return {.ok = false, .unsupported = target.unsupported, .notFullscreen = false, .hidden = false, .message = target.error};
     }
 
     auto& monitor = target.monitor;
@@ -295,15 +304,26 @@ SwitchResult setNotchHidden(const std::string& requestedMonitor, bool hide, bool
     // Guarantee twin mode is still in m_output->modes.
     ensureTwinModesForMonitor(monitor);
 
+    const bool alreadyHidden = isCurrentlyHidden(monitor, state);
+    if (hide && !isMonitorInFullscreen(monitor)) {
+        state.desiredHidden = false;
+        return {
+            .ok            = false,
+            .unsupported   = false,
+            .notFullscreen = true,
+            .hidden        = alreadyHidden,
+            .message       = "Notch-free mode is only available in fullscreen",
+        };
+    }
+
     const int targetW = state.fullWidth;
     const int targetH = hide ? (state.fullHeight - static_cast<int>(state.notchRows)) : state.fullHeight;
 
-    const bool alreadyHidden = isCurrentlyHidden(monitor, state);
     if (!forceRuleSync && alreadyHidden == hide &&
         static_cast<int>(std::lround(monitor->m_pixelSize.x)) == targetW &&
         static_cast<int>(std::lround(monitor->m_pixelSize.y)) == targetH) {
         state.desiredHidden = hide;
-        return {.ok = true, .unsupported = false, .hidden = hide, .message = hide ? "hidden" : "shown"};
+        return {.ok = true, .unsupported = false, .notFullscreen = false, .hidden = hide, .message = hide ? "hidden" : "shown"};
     }
 
     Config::CMonitorRule rule = monitor->m_activeMonitorRule;
@@ -400,24 +420,26 @@ std::string buildStatusResponse(const std::string& requestedMonitor, bool json) 
     const auto& mon   = target.monitor;
     const auto& state = *target.state;
 
-    const bool        hidden      = isCurrentlyHidden(mon, state);
-    const std::string stateStr    = hidden ? "hidden" : "shown";
-    const int         activeW     = static_cast<int>(std::lround(mon->m_pixelSize.x));
-    const int         activeH     = static_cast<int>(std::lround(mon->m_pixelSize.y));
-    const int         logicalW    = static_cast<int>(std::lround(mon->m_size.x));
-    const int         logicalH    = static_cast<int>(std::lround(mon->m_size.y));
-    const int         twinH       = state.fullHeight - static_cast<int>(state.notchRows);
-    const int         bitdepth    = bitdepthForMonitor(mon);
-    const std::string cmStr       = NCMType::toString(mon->m_cmType);
-    const double      activeHz    = static_cast<double>(mon->m_refreshRate);
-    const double      fullHz      = static_cast<double>(state.fullRefreshHz);
+    const bool        hidden       = isCurrentlyHidden(mon, state);
+    const bool        inFullscreen = isMonitorInFullscreen(mon);
+    const std::string stateStr     = hidden ? "hidden" : "shown";
+    const int         activeW      = static_cast<int>(std::lround(mon->m_pixelSize.x));
+    const int         activeH      = static_cast<int>(std::lround(mon->m_pixelSize.y));
+    const int         logicalW     = static_cast<int>(std::lround(mon->m_size.x));
+    const int         logicalH     = static_cast<int>(std::lround(mon->m_size.y));
+    const int         twinH        = state.fullHeight - static_cast<int>(state.notchRows);
+    const int         bitdepth     = bitdepthForMonitor(mon);
+    const std::string cmStr        = NCMType::toString(mon->m_cmType);
+    const double      activeHz     = static_cast<double>(mon->m_refreshRate);
+    const double      fullHz       = static_cast<double>(state.fullRefreshHz);
 
     if (json) {
         return std::format(
-            R"({{"supported":true,"monitor":"{}","state":"{}","notchHidden":{},"notchRows":{},"source":"{}","fullMode":{{"width":{},"height":{},"refreshRate":{:.2f}}},"notchFreeMode":{{"width":{},"height":{},"refreshRate":{:.2f}}},"activeMode":{{"width":{},"height":{},"refreshRate":{:.2f}}},"logicalSize":{{"width":{},"height":{}}},"scale":{:.4f},"bitdepth":{},"colorManagement":"{}","vrr":{}}})",
+            R"({{"supported":true,"monitor":"{}","state":"{}","notchHidden":{},"inFullscreen":{},"notchRows":{},"source":"{}","fullMode":{{"width":{},"height":{},"refreshRate":{:.2f}}},"notchFreeMode":{{"width":{},"height":{},"refreshRate":{:.2f}}},"activeMode":{{"width":{},"height":{},"refreshRate":{:.2f}}},"logicalSize":{{"width":{},"height":{}}},"scale":{:.4f},"bitdepth":{},"colorManagement":"{}","vrr":{}}})",
             jsonEscape(mon->m_name),
             stateStr,
             hidden ? "true" : "false",
+            inFullscreen ? "true" : "false",
             state.notchRows,
             jsonEscape(state.detectionSource),
             state.fullWidth,
@@ -438,9 +460,10 @@ std::string buildStatusResponse(const std::string& requestedMonitor, bool json) 
     }
 
     return std::format(
-        "monitor: {}\nstate: {}\nnotch_rows: {}\nactive_mode: {}x{}@{:.2f}Hz\nfull_mode: {}x{}@{:.2f}Hz\nnotch_free_mode: {}x{}@{:.2f}Hz\nlogical_size: {}x{}\nscale: {:.2f}\nbitdepth: {}\ncolor_management: {}\n",
+        "monitor: {}\nstate: {}\nin_fullscreen: {}\nnotch_rows: {}\nactive_mode: {}x{}@{:.2f}Hz\nfull_mode: {}x{}@{:.2f}Hz\nnotch_free_mode: {}x{}@{:.2f}Hz\nlogical_size: {}x{}\nscale: {:.2f}\nbitdepth: {}\ncolor_management: {}\n",
         mon->m_name,
         stateStr,
+        inFullscreen ? "yes" : "no",
         state.notchRows,
         activeW, activeH, activeHz,
         state.fullWidth, state.fullHeight, fullHz,
@@ -449,6 +472,41 @@ std::string buildStatusResponse(const std::string& requestedMonitor, bool json) 
         static_cast<double>(mon->m_scale),
         bitdepth,
         cmStr);
+}
+
+void scheduleFullscreenReconcile() {
+    if (g_applyingRule || g_fullscreenReconcileQueued || !g_pEventLoopManager)
+        return;
+
+    bool anyMayBeHidden = false;
+    for (const auto& [name, st] : g_trackedMonitors) {
+        if (st.desiredHidden) {
+            anyMayBeHidden = true;
+            break;
+        }
+        auto mon = findLiveMonitorByName(name);
+        if (mon && isCurrentlyHidden(mon, st)) {
+            anyMayBeHidden = true;
+            break;
+        }
+    }
+    if (!anyMayBeHidden)
+        return;
+
+    g_fullscreenReconcileQueued = true;
+    g_pEventLoopManager->doLater([]() {
+        g_fullscreenReconcileQueued = false;
+        for (auto& [name, st] : g_trackedMonitors) {
+            auto mon = findLiveMonitorByName(name);
+            if (!mon)
+                continue;
+            if (!isMonitorInFullscreen(mon)) {
+                st.desiredHidden = false;
+                if (isCurrentlyHidden(mon, st))
+                    setNotchHidden(name, false);
+            }
+        }
+    });
 }
 
 void scheduleReapplyDesiredStates() {
@@ -469,12 +527,19 @@ void scheduleReapplyDesiredStates() {
     g_pEventLoopManager->doLater([]() {
         g_reapplyQueued = false;
         scanAllMonitors();
-        for (const auto& [name, st] : g_trackedMonitors) {
+        for (auto& [name, st] : g_trackedMonitors) {
             if (!st.desiredHidden)
                 continue;
             auto mon = findLiveMonitorByName(name);
             if (!mon)
                 continue;
+
+            if (!isMonitorInFullscreen(mon)) {
+                st.desiredHidden = false;
+                if (isCurrentlyHidden(mon, st))
+                    setNotchHidden(name, false);
+                continue;
+            }
 
             const int targetW = st.fullWidth;
             const int targetH = st.fullHeight - static_cast<int>(st.notchRows);
@@ -521,6 +586,11 @@ IPC::Socket1::SResponse handleHyprctlCommand(const IPC::Socket1::SRequest& req) 
 
     if (asJson) {
         if (!res.ok) {
+            if (res.notFullscreen) {
+                return std::format(
+                    R"({{"ok":false,"supported":true,"inFullscreen":false,"reason":"not_fullscreen","error":"{}"}})",
+                    jsonEscape(res.message));
+            }
             return std::format(R"({{"ok":false,"supported":{},"error":"{}"}})",
                                res.unsupported ? "false" : "true",
                                jsonEscape(res.message));
@@ -653,6 +723,31 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 
         g_listeners.push_back(Event::bus()->m_events.config.reloaded.listen([]() {
             scheduleReapplyDesiredStates();
+        }));
+
+        // Automatically restore full panel whenever the monitor leaves true fullscreen.
+        g_listeners.push_back(Event::bus()->m_events.window.fullscreen.listen([](PHLWINDOW) {
+            scheduleFullscreenReconcile();
+        }));
+
+        g_listeners.push_back(Event::bus()->m_events.window.close.listen([](PHLWINDOW) {
+            scheduleFullscreenReconcile();
+        }));
+
+        g_listeners.push_back(Event::bus()->m_events.window.destroy.listen([](PHLWINDOWREF) {
+            scheduleFullscreenReconcile();
+        }));
+
+        g_listeners.push_back(Event::bus()->m_events.window.moveToWorkspace.listen([](PHLWINDOW, PHLWORKSPACE) {
+            scheduleFullscreenReconcile();
+        }));
+
+        g_listeners.push_back(Event::bus()->m_events.workspace.active.listen([](PHLWORKSPACE) {
+            scheduleFullscreenReconcile();
+        }));
+
+        g_listeners.push_back(Event::bus()->m_events.workspace.specialActive.listen([](PHLWORKSPACE, PHLMONITOR) {
+            scheduleFullscreenReconcile();
         }));
     }
 

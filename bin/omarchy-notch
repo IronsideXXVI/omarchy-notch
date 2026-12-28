@@ -45,13 +45,13 @@ usage() {
 Usage: omarchy-notch <command> [options]
 
 Commands:
-  toggle [MONITOR]               Toggle between full and notch-free mode
-  hide [MONITOR]                 Enable notch-free mode (aliases: crop, notch-free)
+  toggle [MONITOR]               Toggle between full and notch-free mode (fullscreen only)
+  hide [MONITOR]                 Enable notch-free mode in fullscreen (aliases: crop, notch-free)
   show [MONITOR]                 Restore full panel mode (alias: full)
   status [--json] [MONITOR]      Show current notch and display status
   rebuild                        Rebuild & reload the Hyprland C++ plugin
   doctor                         Run full kernel, Hyprland, ABI, and shell checks
-  install [--bar] [--keybind]    Build and install plugin, CLI, loader, and shell widget
+  install [--keybind]            Build and install plugin, CLI, loader, and shell service
   uninstall                      Cleanly uninstall omarchy-notch components
   version                        Print version
   help                           Show this help message
@@ -61,6 +61,7 @@ Exit codes:
   1  Runtime or Hyprland IPC error
   2  Invalid usage or unknown command
   3  Unsupported hardware or kernel (no notched Apple Silicon panel)
+  4  Not in fullscreen (notch-free mode is only available in fullscreen)
 EOF
 }
 
@@ -112,9 +113,10 @@ cmd_switch() {
     exit 1
   fi
 
-  local supported ok_flag err_msg state
+  local supported ok_flag reason err_msg state
   supported="$(printf '%s' "$payload" | jq -r 'if has("supported") then (.supported | tostring) else "true" end')"
   ok_flag="$(printf '%s' "$payload" | jq -r 'if has("ok") then (.ok | tostring) else "true" end')"
+  reason="$(printf '%s' "$payload" | jq -r '.reason // empty')"
   err_msg="$(printf '%s' "$payload" | jq -r '.error // .message // empty')"
 
   if [[ "$supported" == "false" ]]; then
@@ -123,6 +125,10 @@ cmd_switch() {
   fi
 
   if [[ "$ok_flag" == "false" ]]; then
+    if [[ "$reason" == "not_fullscreen" ]]; then
+      echo "omarchy-notch: ${err_msg:-Notch-free mode is only available in fullscreen}" >&2
+      exit 4
+    fi
     echo "omarchy-notch: ${err_msg:-Failed to switch notch mode}" >&2
     exit 1
   fi
@@ -190,6 +196,7 @@ cmd_status() {
     def fmtnum: ((. * 1000 | round) / 1000);
     "Monitor:          \(.monitor)",
     "State:            \(.state) (\(if .notchHidden then "notch-free 16:10" else "full panel" end))",
+    "Fullscreen:       \(if .inFullscreen then "yes" else "no" end)",
     "Notch height:     \(.notchRows) px",
     "Active mode:      \(.activeMode.width)x\(.activeMode.height)@\(.activeMode.refreshRate | fmtnum)Hz",
     "Logical size:     \(.logicalSize.width)x\(.logicalSize.height) (scale \(.scale | fmtnum))",
