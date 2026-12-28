@@ -1,0 +1,466 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+VERSION="1.0.0"
+
+HYPRCTL="${OMARCHY_NOTCH_HYPRCTL:-hyprctl}"
+SHARE_DIR="${OMARCHY_NOTCH_SHARE_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/omarchy-notch}"
+STATE_DIR="${OMARCHY_NOTCH_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-notch}"
+PLUGIN_DIR="${OMARCHY_NOTCH_PLUGIN_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/ironsidexxvi.notch}"
+HYPR_DIR="${OMARCHY_NOTCH_HYPR_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/hypr}"
+SYS_DRM="${OMARCHY_NOTCH_SYS_DRM:-/sys/class/drm}"
+HYPR_VERSION_H="${OMARCHY_NOTCH_VERSION_H:-/usr/include/hyprland/src/version.h}"
+SO_PATH="${SHARE_DIR}/omarchy-notch-hypr.so"
+ABI_FILE="${SHARE_DIR}/abi.txt"
+
+resolve_source_dir() {
+  if [[ -n "${OMARCHY_NOTCH_SOURCE_DIR:-}" && -d "${OMARCHY_NOTCH_SOURCE_DIR}" ]]; then
+    printf '%s' "${OMARCHY_NOTCH_SOURCE_DIR}"
+    return 0
+  fi
+
+  local script_real script_dir repo_candidate
+  script_real="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
+  script_dir="$(cd "$(dirname "${script_real}")" && pwd)"
+  repo_candidate="$(cd "${script_dir}/.." && pwd)"
+  if [[ -f "${repo_candidate}/hypr-plugin/CMakeLists.txt" ]]; then
+    printf '%s' "${repo_candidate}"
+    return 0
+  fi
+
+  if [[ -r "${SHARE_DIR}/source-dir.txt" ]]; then
+    local saved
+    saved="$(head -n1 "${SHARE_DIR}/source-dir.txt" | tr -d '\r\n')"
+    if [[ -n "$saved" && -f "${saved}/hypr-plugin/CMakeLists.txt" ]]; then
+      printf '%s' "$saved"
+      return 0
+    fi
+  fi
+
+  return 1
+}
+
+usage() {
+  cat <<'EOF'
+Usage: omarchy-notch <command> [options]
+
+Commands:
+  toggle [MONITOR]               Toggle between full and notch-free mode
+  hide [MONITOR]                 Enable notch-free mode (aliases: crop, notch-free)
+  show [MONITOR]                 Restore full panel mode (alias: full)
+  status [--json] [MONITOR]      Show current notch and display status
+  rebuild                        Rebuild & reload the Hyprland C++ plugin
+  doctor                         Run full kernel, Hyprland, ABI, and shell checks
+  install [--bar] [--keybind]    Build and install plugin, CLI, loader, and shell widget
+  uninstall                      Cleanly uninstall omarchy-notch components
+  version                        Print version
+  help                           Show this help message
+
+Exit codes:
+  0  Success
+  1  Runtime or Hyprland IPC error
+  2  Invalid usage or unknown command
+  3  Unsupported hardware or kernel (no notched Apple Silicon panel)
+EOF
+}
+
+require_jq() {
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "omarchy-notch: jq is required but not installed" >&2
+    exit 1
+  fi
+}
+
+call_notch_ipc() {
+  local action="$1"
+  local monitor="${2:-}"
+  local raw=""
+
+  if [[ -n "$monitor" ]]; then
+    if ! raw="$("${HYPRCTL}" -j notch "${action}" "${monitor}" 2>&1)"; then
+      echo "omarchy-notch: failed to communicate with Hyprland (${raw})" >&2
+      return 1
+    fi
+  else
+    if ! raw="$("${HYPRCTL}" -j notch "${action}" 2>&1)"; then
+      echo "omarchy-notch: failed to communicate with Hyprland (${raw})" >&2
+      return 1
+    fi
+  fi
+
+  # Detect Hyprland "unknown request" (plugin not loaded) or non-JSON error
+  if ! printf '%s' "$raw" | jq -e 'type == "object"' >/dev/null 2>&1; then
+    if [[ "$raw" == *"unknown request"* || "$raw" == *"Invalid"* ]]; then
+      echo "omarchy-notch: Hyprland plugin 'omarchy-notch' is not loaded. Run 'omarchy-notch rebuild' or 'omarchy-notch doctor'." >&2
+    else
+      echo "omarchy-notch: unexpected response from Hyprland: ${raw}" >&2
+    fi
+    return 1
+  fi
+
+  printf '%s' "$raw"
+  return 0
+}
+
+cmd_switch() {
+  local action="$1"
+  local monitor="${2:-}"
+  require_jq
+
+  local payload
+  if ! payload="$(call_notch_ipc "$action" "$monitor")"; then
+    exit 1
+  fi
+
+  local supported ok_flag err_msg state
+  supported="$(printf '%s' "$payload" | jq -r 'if has("supported") then (.supported | tostring) else "true" end')"
+  ok_flag="$(printf '%s' "$payload" | jq -r 'if has("ok") then (.ok | tostring) else "true" end')"
+  err_msg="$(printf '%s' "$payload" | jq -r '.error // .message // empty')"
+
+  if [[ "$supported" == "false" ]]; then
+    echo "omarchy-notch: ${err_msg:-No notched Apple Silicon display detected}" >&2
+    exit 3
+  fi
+
+  if [[ "$ok_flag" == "false" ]]; then
+    echo "omarchy-notch: ${err_msg:-Failed to switch notch mode}" >&2
+    exit 1
+  fi
+
+  state="$(printf '%s' "$payload" | jq -r '.state // empty')"
+  if [[ -z "$state" ]]; then
+    echo "omarchy-notch: missing state in plugin response" >&2
+    exit 1
+  fi
+
+  printf '%s\n' "$state"
+}
+
+cmd_status() {
+  require_jq
+  local as_json=0
+  local monitor=""
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --json|-j)
+        as_json=1
+        shift
+        ;;
+      -*)
+        echo "omarchy-notch: unknown option for status: $1" >&2
+        exit 2
+        ;;
+      *)
+        if [[ -n "$monitor" ]]; then
+          echo "omarchy-notch: unexpected extra argument: $1" >&2
+          exit 2
+        fi
+        monitor="$1"
+        shift
+        ;;
+    esac
+  done
+
+  local payload
+  if ! payload="$(call_notch_ipc "status" "$monitor")"; then
+    exit 1
+  fi
+
+  local supported
+  supported="$(printf '%s' "$payload" | jq -r '.supported // false')"
+
+  if [[ "$as_json" -eq 1 ]]; then
+    printf '%s\n' "$payload"
+    if [[ "$supported" != "true" ]]; then
+      exit 3
+    fi
+    return 0
+  fi
+
+  if [[ "$supported" != "true" ]]; then
+    local reason msg
+    reason="$(printf '%s' "$payload" | jq -r '.reason // "unsupported"')"
+    msg="$(printf '%s' "$payload" | jq -r '.message // "No notched Apple Silicon display detected"')"
+    echo "Unsupported (${reason}): ${msg}"
+    exit 3
+  fi
+
+  printf '%s' "$payload" | jq -r '
+    def fmtnum: ((. * 1000 | round) / 1000);
+    "Monitor:          \(.monitor)",
+    "State:            \(.state) (\(if .notchHidden then "notch-free 16:10" else "full panel" end))",
+    "Notch height:     \(.notchRows) px",
+    "Active mode:      \(.activeMode.width)x\(.activeMode.height)@\(.activeMode.refreshRate | fmtnum)Hz",
+    "Logical size:     \(.logicalSize.width)x\(.logicalSize.height) (scale \(.scale | fmtnum))",
+    "Full mode:        \(.fullMode.width)x\(.fullMode.height)@\(.fullMode.refreshRate | fmtnum)Hz",
+    "Notch-free mode:  \(.notchFreeMode.width)x\(.notchFreeMode.height)@\(.notchFreeMode.refreshRate | fmtnum)Hz",
+    "Color:            \(.bitdepth)-bit \(.colorManagement)"
+  '
+}
+
+cmd_rebuild() {
+  require_jq
+  local src_dir
+  if ! src_dir="$(resolve_source_dir)"; then
+    echo "omarchy-notch: cannot locate source repository (set OMARCHY_NOTCH_SOURCE_DIR)" >&2
+    exit 1
+  fi
+
+  "${src_dir}/tools/build-hypr-plugin.sh"
+
+  if "${HYPRCTL}" version -j >/dev/null 2>&1; then
+    local loaded_list
+    loaded_list="$("${HYPRCTL}" plugin list 2>/dev/null || true)"
+    if [[ "$loaded_list" == *"Plugin omarchy-notch"* ]]; then
+      "${HYPRCTL}" plugin unload "${SO_PATH}" >/dev/null 2>&1 || true
+    fi
+
+    local load_out
+    if ! load_out="$("${HYPRCTL}" plugin load "${SO_PATH}" 2>&1)"; then
+      echo "omarchy-notch: failed to load plugin: ${load_out}" >&2
+      exit 1
+    fi
+    if [[ "$load_out" != *"ok"* ]]; then
+      echo "omarchy-notch: plugin load returned: ${load_out}" >&2
+      exit 1
+    fi
+
+    echo "[omarchy-notch] Reloaded ${SO_PATH} into Hyprland"
+    local status_json
+    if status_json="$(call_notch_ipc "status" "")"; then
+      printf '%s\n' "$status_json" | jq -r '
+        if .supported then
+          "[omarchy-notch] Verified live: \(.monitor) -> \(.state) (\(.activeMode.width)x\(.activeMode.height)@\(.activeMode.refreshRate)Hz)"
+        else
+          "[omarchy-notch] Plugin loaded; no notched Apple panel detected (\(.reason))"
+        end
+      '
+    else
+      echo "omarchy-notch: plugin loaded but status verification failed" >&2
+      exit 1
+    fi
+  else
+    echo "[omarchy-notch] Hyprland is not running; built ${SO_PATH} for next session."
+  fi
+}
+
+cmd_doctor() {
+  require_jq
+  local issues=0
+  local unsupported_hw=0
+
+  echo "Omarchy Notch Doctor (v${VERSION})"
+  echo "================================="
+
+  # 1. Hardware & kernel sysfs
+  local cutout_path="" notch_path=""
+  for candidate in "${SYS_DRM}"/card*-eDP-*/notch; do
+    if [[ -e "$candidate" ]]; then
+      notch_path="$candidate"
+      cutout_path="$(dirname "$candidate")/cutout_geometry"
+      break
+    fi
+  done
+
+  if [[ -n "$notch_path" ]]; then
+    echo "[OK]   Kernel appledrm notch sysfs: ${notch_path} ($(cat "$notch_path" 2>/dev/null || echo unreadable))"
+    if [[ -r "$cutout_path" ]]; then
+      echo "[OK]   Hardware cutout_geometry: $(cat "$cutout_path")"
+    else
+      echo "[WARN] cutout_geometry not readable at ${cutout_path} (will fall back to device-tree)"
+    fi
+  else
+    echo "[WARN] No Apple Silicon appledrm notch sysfs found under ${SYS_DRM}/card*-eDP-*/notch"
+    unsupported_hw=1
+  fi
+
+  # 2. Installed .so & ABI match
+  local running_abi="" recorded_abi=""
+  if "${HYPRCTL}" version -j >/dev/null 2>&1; then
+    running_abi="$("${HYPRCTL}" version -j | jq -r '.abiHash // .commit // empty')"
+    local hypr_ver
+    hypr_ver="$("${HYPRCTL}" version -j | jq -r '.version // .tag // "unknown"')"
+    echo "[OK]   Hyprland running: v${hypr_ver} (ABI: ${running_abi})"
+  else
+    echo "[FAIL] Hyprland IPC unavailable (${HYPRCTL} version -j failed)"
+    issues=$((issues + 1))
+  fi
+
+  if [[ -f "${SO_PATH}" ]]; then
+    echo "[OK]   Hyprland plugin binary: ${SO_PATH}"
+  else
+    echo "[FAIL] Missing Hyprland plugin binary: ${SO_PATH} (run 'omarchy-notch rebuild')"
+    issues=$((issues + 1))
+  fi
+
+  if [[ -r "${ABI_FILE}" ]]; then
+    recorded_abi="$(head -n1 "${ABI_FILE}" | tr -d '\r\n')"
+    if [[ -n "$running_abi" && "$recorded_abi" == "$running_abi" ]]; then
+      echo "[OK]   Plugin ABI stamp matches running Hyprland"
+    elif [[ -n "$running_abi" ]]; then
+      echo "[FAIL] ABI mismatch: built=${recorded_abi} running=${running_abi} (run 'omarchy-notch rebuild')"
+      issues=$((issues + 1))
+    else
+      echo "[OK]   Recorded ABI stamp: ${recorded_abi}"
+    fi
+  else
+    echo "[WARN] Missing ABI stamp: ${ABI_FILE}"
+    issues=$((issues + 1))
+  fi
+
+  # 3. Loaded in Hyprland & live status
+  if [[ -n "$running_abi" ]]; then
+    local plugin_list
+    plugin_list="$("${HYPRCTL}" plugin list 2>/dev/null || true)"
+    if [[ "$plugin_list" == *"Plugin omarchy-notch"* ]]; then
+      echo "[OK]   Hyprland plugin loaded: omarchy-notch"
+      local status_json
+      if status_json="$(call_notch_ipc "status" "" 2>/dev/null)"; then
+        local sup
+        sup="$(printf '%s' "$status_json" | jq -r '.supported // false')"
+        if [[ "$sup" == "true" ]]; then
+          printf '%s' "$status_json" | jq -r '"[OK]   Live status: \(.monitor) \(.state) (\(.activeMode.width)x\(.activeMode.height)@\(.activeMode.refreshRate)Hz, \(.bitdepth)-bit \(.colorManagement))"'
+        else
+          echo "[WARN] Live status: unsupported ($(printf '%s' "$status_json" | jq -r '.reason // "unknown"'))"
+        fi
+      else
+        echo "[FAIL] hyprctl -j notch status failed"
+        issues=$((issues + 1))
+      fi
+    else
+      echo "[FAIL] Hyprland plugin 'omarchy-notch' is NOT loaded (run 'omarchy-notch rebuild')"
+      issues=$((issues + 1))
+    fi
+  fi
+
+  # 4. Hyprland Lua loader
+  if [[ -f "${HYPR_DIR}/notch.lua" ]]; then
+    echo "[OK]   Hyprland loader installed: ${HYPR_DIR}/notch.lua"
+  else
+    echo "[WARN] Hyprland loader missing: ${HYPR_DIR}/notch.lua"
+  fi
+  if [[ -f "${HYPR_DIR}/hyprland.lua" ]] && grep -q 'require("hypr\.notch")' "${HYPR_DIR}/hyprland.lua"; then
+    echo "[OK]   Loaded in ${HYPR_DIR}/hyprland.lua"
+  else
+    echo "[WARN] require(\"hypr.notch\") not found in ${HYPR_DIR}/hyprland.lua"
+  fi
+
+  # 5. Omarchy shell plugin
+  if [[ -L "${PLUGIN_DIR}" ]]; then
+    echo "[FAIL] ${PLUGIN_DIR} is a symlink (omarchy plugin validate rejects symlinks; reinstall with install.sh)"
+    issues=$((issues + 1))
+  elif [[ -d "${PLUGIN_DIR}" && -f "${PLUGIN_DIR}/manifest.json" ]]; then
+    if command -v omarchy >/dev/null 2>&1; then
+      if omarchy plugin validate "${PLUGIN_DIR}" >/dev/null 2>&1; then
+        echo "[OK]   Omarchy shell plugin valid: ${PLUGIN_DIR}"
+      else
+        echo "[FAIL] Omarchy shell plugin failed validation: ${PLUGIN_DIR}"
+        issues=$((issues + 1))
+      fi
+    else
+      echo "[OK]   Omarchy shell plugin installed: ${PLUGIN_DIR}"
+    fi
+  else
+    echo "[WARN] Omarchy shell plugin not installed at ${PLUGIN_DIR}"
+  fi
+
+  echo "================================="
+  if [[ "$issues" -gt 0 ]]; then
+    echo "Doctor found ${issues} issue(s)."
+    exit 1
+  fi
+  if [[ "$unsupported_hw" -eq 1 ]]; then
+    echo "Doctor completed: no notched Apple Silicon panel on this machine."
+    exit 3
+  fi
+  echo "All checks passed."
+}
+
+cmd_install() {
+  local src_dir
+  if ! src_dir="$(resolve_source_dir)"; then
+    echo "omarchy-notch: cannot locate source repository to install from" >&2
+    exit 1
+  fi
+  exec "${src_dir}/tools/install.sh" "$@"
+}
+
+cmd_uninstall() {
+  local src_dir
+  if src_dir="$(resolve_source_dir)"; then
+    exec "${src_dir}/tools/uninstall.sh" "$@"
+  fi
+  echo "omarchy-notch: cannot locate tools/uninstall.sh" >&2
+  exit 1
+}
+
+main() {
+  if [[ $# -eq 0 ]]; then
+    usage >&2
+    exit 2
+  fi
+
+  local cmd="$1"
+  shift
+
+  case "$cmd" in
+    toggle)
+      if [[ $# -gt 1 ]]; then
+        echo "omarchy-notch: too many arguments for toggle" >&2
+        exit 2
+      fi
+      cmd_switch "toggle" "${1:-}"
+      ;;
+    hide|crop|notch-free)
+      if [[ $# -gt 1 ]]; then
+        echo "omarchy-notch: too many arguments for ${cmd}" >&2
+        exit 2
+      fi
+      cmd_switch "hide" "${1:-}"
+      ;;
+    show|full)
+      if [[ $# -gt 1 ]]; then
+        echo "omarchy-notch: too many arguments for ${cmd}" >&2
+        exit 2
+      fi
+      cmd_switch "show" "${1:-}"
+      ;;
+    status)
+      cmd_status "$@"
+      ;;
+    rebuild)
+      if [[ $# -gt 0 ]]; then
+        echo "omarchy-notch: rebuild takes no arguments" >&2
+        exit 2
+      fi
+      cmd_rebuild
+      ;;
+    doctor)
+      if [[ $# -gt 0 ]]; then
+        echo "omarchy-notch: doctor takes no arguments" >&2
+        exit 2
+      fi
+      cmd_doctor
+      ;;
+    install)
+      cmd_install "$@"
+      ;;
+    uninstall)
+      cmd_uninstall "$@"
+      ;;
+    -v|--version|version)
+      printf 'omarchy-notch %s\n' "${VERSION}"
+      ;;
+    -h|--help|help)
+      usage
+      ;;
+    *)
+      echo "omarchy-notch: unknown command '${cmd}'" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+}
+
+main "$@"
