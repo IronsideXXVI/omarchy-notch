@@ -33,7 +33,12 @@ EOF
   esac
 done
 
-# 1. Build & install Hyprland C++ plugin + ABI stamp
+if ! command -v jq >/dev/null 2>&1; then
+  echo "[omarchy-notch] ERROR: jq is required but not installed (sudo pacman -S --needed jq)" >&2
+  exit 1
+fi
+
+# 1. Build & install Hyprland C++ plugin + ABI stamp + staged rebuild sources
 "${REPO_ROOT}/tools/build-hypr-plugin.sh"
 
 # 2. Install CLI to ~/.local/bin/omarchy-notch
@@ -116,6 +121,14 @@ if command -v omarchy-shell >/dev/null 2>&1; then
 fi
 if command -v omarchy >/dev/null 2>&1; then
   omarchy plugin enable ironsidexxvi.notch || true
+fi
+
+if [[ ":${PATH}:" != *":${BIN_DIR}:"* ]]; then
+  echo "[omarchy-notch] Note: ${BIN_DIR} is not in your PATH. Add it to run 'omarchy-notch' directly."
+fi
+
+if ! compgen -G "/sys/class/drm/card*-eDP-*/notch" >/dev/null 2>&1; then
+  echo "[omarchy-notch] Note: No supported Apple Silicon notch/island panel detected on this machine; plugin will remain idle."
 fi
 
 echo "[omarchy-notch] Installation complete."

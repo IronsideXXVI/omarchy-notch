@@ -3,7 +3,7 @@
 > **Plugin ID:** `ironsidexxvi.notch`  
 > **CLI:** `omarchy-notch`  
 > **Hyprland Companion Plugin:** `omarchy-notch` (`omarchy-notch-hypr.so`)  
-> **Target Platform:** Apple Silicon MacBooks (M1–M5 Pro/Air with display notch) running Omarchy (Arch Linux, Linux 7.3+ `appledrm`, Aquamarine 0.16+, Hyprland 0.57+, `omarchy-shell` / Quickshell)
+> **Target Platform:** Apple Silicon MacBooks (M1–M5+ Pro/Air with display notch or Dynamic Island) running Omarchy (Arch Linux, Linux 7.3+ `appledrm`, Aquamarine 0.16+, Hyprland 0.57+, `omarchy-shell` / Quickshell)
 
 ---
 
@@ -15,14 +15,14 @@ Some workloads (video playback, games) look great spanning the full display, whi
 
 ### Desired Behavior
 
-1. **One command / shortcut / toggle** resizes the built-in screen so its active area ends **flush with the bottom of the notch** (e.g., `3024×1964` → `3024×1890`, exact `16:10`).
-2. **Hardware pitch-black notch strip:** Every pixel in the notch band is literally not scanned out (pitch black / Mini-LED backlight off in hardware), not hidden behind a software rectangle.
-3. **Works in every mode — fullscreen, tiled, or floating:** Because the display's real resolution changes, true fullscreen windows, tiled layouts, floating windows, screenshots, screen recordings, pointer bounds, and touch input all automatically respect the smaller screen.
+1. **Fullscreen-only, sticky toggle** resizes the built-in screen so its active area ends **flush with the bottom of the notch or Dynamic Island** (e.g., `3024×1964` → `3024×1890`, exact `16:10`) whenever in true fullscreen, and automatically restores the full panel whenever exiting fullscreen (persisting the user's preference in `~/.local/state/omarchy-notch/state.json`).
+2. **Hardware pitch-black cutout strip:** Every pixel in the notch/island band is literally not scanned out (pitch black / backlight off in hardware), not hidden behind a software rectangle.
+3. **Works cleanly across all fullscreen transitions:** Because the display's real resolution changes, true fullscreen windows, screenshots, screen recordings, pointer bounds, and touch input all automatically respect the smaller screen.
 4. **Instant, flicker-free, zero-root toggling:** Switching between **Full** (`shown`) and **Notch-Free** (`hidden`) happens in a single frame with no display blanking, no modeset, and no `sudo`/`pkexec` prompt.
 5. **Seamless Omarchy integration:**
-   - `omarchy.bar` automatically collapses its notch floor and re-centers the clock in notch-free mode, and restores notch-aware layout in full mode.
-   - 10-bit Liquid Retina XDR (`bitdepth=10`, `cm=hdr`), ProMotion VRR, display scale, and external monitors remain intact.
-   - Ships as a clean Omarchy shell plugin (`service` + optional `bar-widget`) + CLI (`omarchy-notch`) + lightweight Hyprland C++ plugin (`omarchy-notch-hypr.so`).
+   - Normal tiled/floating workspaces always stay at full native resolution so `omarchy.bar` keeps its native cutout-aware layout.
+   - 10-bit Liquid Retina / PROLED XDR (`bitdepth=10`, `cm=hdr`/`dp3`), ProMotion VRR, display scale, and external monitors remain intact.
+   - Ships as a clean headless Omarchy shell service plugin (`service`, zero bar clutter) + CLI (`omarchy-notch`) + lightweight Hyprland C++ plugin (`omarchy-notch-hypr.so`).
 
 ---
 
@@ -103,17 +103,15 @@ Everything lives in one self-contained git repository (`~/Projects/omarchy-notch
 
 ```text
 omarchy-notch/
-├── manifest.json                 # Omarchy shell plugin manifest (id: ironsidexxvi.notch)
+├── manifest.json                 # Omarchy shell service plugin manifest (id: ironsidexxvi.notch)
 ├── Service.qml                   # Headless service: IPC, reactive Hyprland state, OSD, ABI health
-├── BarWidget.qml                 # Optional bar/tray toggle widget + PopupCard
-├── PlainText.qml                 # Text.PlainText helper (UI safety)
 ├── Model.js                      # Pure JS model (state formatting, icons, markup neutralization)
 ├── i18n/
 │   └── en.json                   # Translation catalog (CLDR-compliant)
 ├── hypr-plugin/
 │   ├── CMakeLists.txt            # Builds omarchy-notch-hypr.so + unit test binary
 │   ├── src/
-│   │   ├── notch_math.hpp        # Pure header: cutout_geometry parser, twin-mode math, clean scale
+│   │   ├── notch_math.hpp        # Pure header: cutout_geometry/DT/display-cutouts parser, twin math, clean scale
 │   │   └── main.cpp              # Hyprland 0.57.2 plugin entrypoint, dispatchers, hyprctl, Lua, EventBus
 │   └── tests/
 │       └── test_notch_math.cpp   # Standalone C++ unit tests (CTest, no Hyprland runtime required)
@@ -122,9 +120,9 @@ omarchy-notch/
 ├── hypr/
 │   └── notch.lua                 # Hyprland Lua loader snippet (ABI-aware auto-check + plugin load)
 ├── tools/
-│   ├── build-hypr-plugin.sh      # Builds omarchy-notch-hypr.so and writes ABI metadata stamp
+│   ├── build-hypr-plugin.sh      # Builds omarchy-notch-hypr.so, stages rebuild source, writes ABI stamp
 │   ├── install.sh                # End-to-end user installer (build, copy shell plugin, wire Hyprland/CLI)
-│   └── uninstall.sh              # Clean uninstaller
+│   └── uninstall.sh              # Clean uninstaller (including optional keybind cleanup)
 ├── tests/
 │   ├── model.test.js             # Node unit tests for Model.js (including markup-safety regressions)
 │   └── cli.test.sh               # CLI contract & mock-hyprctl tests
@@ -140,11 +138,12 @@ omarchy-notch/
 | Component | Installed Location |
 |-----------|--------------------|
 | Compiled Hyprland plugin | `~/.local/share/omarchy-notch/omarchy-notch-hypr.so` |
+| Staged rebuild source | `~/.local/share/omarchy-notch/src/` |
 | Built ABI stamp | `~/.local/share/omarchy-notch/abi.txt` |
-| Runtime state (optional persistence / last state) | `~/.local/state/omarchy-notch/state.json` |
-| CLI binary (symlink or copy) | `~/.local/bin/omarchy-notch` |
+| Runtime state (sticky fullscreen preference) | `~/.local/state/omarchy-notch/state.json` |
+| CLI binary | `~/.local/bin/omarchy-notch` |
 | Hyprland loader module | `~/.config/hypr/notch.lua` (required from `~/.config/hypr/hyprland.lua`) |
-| Omarchy shell plugin | `~/.config/omarchy/plugins/ironsidexxvi.notch/` (copied, never symlinked) |
+| Omarchy shell service plugin | `~/.config/omarchy/plugins/ironsidexxvi.notch/` (copied, never symlinked) |
 
 ---
 
@@ -171,10 +170,11 @@ Keep all non-Hyprland math and parsing in a standalone header with zero Hyprland
      `panel_width panel_height x y width height top_radius bottom_radius notch_rows`.
    - Validates `panel_width > 0`, `panel_height > 0`, `notch_rows > 0`, `notch_rows < panel_height`.
    - Returns `std::optional<CutoutGeometry>`.
-2. **`detectNotchRows(connectorName, sysRoot = "/sys", procRoot = "/proc", cutoutsJsonPath = "/usr/share/omarchy-platform/display-cutouts.json", fullWidth, fullHeight)`**:
-   - **Priority 1:** Glob `<sysRoot>/class/drm/card*-<connectorName>/cutout_geometry` -> use field 9 (`notch_rows`).
+2. **`detectNotchRows(connectorName, sysRoot = "/sys", procRoot = "/proc", cutoutsJsonPath = "/usr/share/omarchy-platform/display-cutouts.json", hintPanelWidth = 0, hintPanelHeight = 0)`**:
+   - **Gate:** Requires `<sysRoot>/class/drm/card*-<connectorName>/notch` to exist so we never claim support or inject DRM twin modes on non-Apple displays or older kernels without `appledrm` 7.3+ fastset support.
+   - **Priority 1:** Glob `<sysRoot>/class/drm/card*-<connectorName>/cutout_geometry` -> use field 9 (`notch_rows`, supporting both notches and Dynamic Islands).
    - **Priority 2:** Read `<procRoot>/device-tree/aliases/dcp` (NUL-trimmed) -> `<procRoot>/device-tree<alias>/apple,notch-height`, or first `<procRoot>/device-tree/soc/dcp*/apple,notch-height` (4-byte big-endian `uint32_t`).
-   - **Priority 3 (informational fallback only when kernel notch is absent):** Do **not** inject fake DRM twin modes if the kernel doesn't expose `/sys/class/drm/card*-<connectorName>/notch` or `apple,notch-height` — fail cleanly with reason `"unsupported_kernel_or_panel"` so we never submit invalid DRM timings to a non-Apple display!
+   - **Priority 3:** Match `(connectorName, hintPanelWidth, hintPanelHeight)` in `/usr/share/omarchy-platform/display-cutouts.json` and derive the exact `16:10` hardware band `height - (width * 10 / 16)` (falling back to `top` if non-16:10).
 3. **`makeNotchFreeTwin(const drmModeModeInfo& fullMode, uint32_t notchRows)`**:
    - Guards: `notchRows > 0`, `fullMode.vdisplay > notchRows`, `fullMode.vsync_start >= fullMode.vdisplay`.
    - Copies `fullMode` verbatim:
@@ -297,9 +297,9 @@ Register via `Event::bus()->m_events` (keeping the returned listener pointers al
 
 ---
 
-### 4.2 Omarchy Shell Plugin (`ironsidexxvi.notch`)
+### 4.2 Omarchy Shell Service Plugin (`ironsidexxvi.notch`)
 
-Lives at the repo root (`manifest.json`, `Service.qml`, `BarWidget.qml`, `PlainText.qml`, `Model.js`, `i18n/en.json`), strictly following the `omarchy-make-plugin` skill.
+Lives at the repo root (`manifest.json`, `Service.qml`, `Model.js`, `i18n/en.json`), strictly following the `omarchy-make-plugin` skill.
 
 #### 4.2.1 `manifest.json`
 
@@ -310,67 +310,31 @@ Lives at the repo root (`manifest.json`, `Service.qml`, `BarWidget.qml`, `PlainT
   "name": "Display Notch",
   "version": "1.0.0",
   "author": "IronsideXXVI",
-  "description": "Toggle Apple Silicon hardware notch-free display mode on demand",
-  "kinds": ["service", "bar-widget"],
+  "description": "Toggle Apple Silicon hardware notch/island-free display mode in fullscreen",
+  "kinds": ["service"],
   "entryPoints": {
-    "service": "Service.qml",
-    "barWidget": "BarWidget.qml"
-  },
-  "barWidget": {
-    "displayName": "Display Notch",
-    "description": "Toggle hardware notch-free screen sizing on Apple Silicon MacBooks",
-    "category": "System",
-    "allowMultiple": false,
-    "defaultSection": "right",
-    "defaults": {
-      "showOsd": true,
-      "hideWhenUnsupported": true
-    },
-    "schema": [
-      { "key": "showOsd", "type": "boolean", "label": "Show OSD feedback on toggle" },
-      { "key": "hideWhenUnsupported", "type": "boolean", "label": "Hide widget when no notched display is present" }
-    ]
+    "service": "Service.qml"
   }
 }
 ```
 
 #### 4.2.2 `Service.qml` (Headless Background Service)
 
-- Registered as a singleton service inside `omarchy-shell` (zero bar clutter if user enables the service without putting the widget on the bar).
+- Registered as a singleton headless service inside `omarchy-shell` (zero bar clutter).
 - **Reactive, zero-polling state sync:**
-  - Queries `hyprctl -j notch status` once on startup, then re-queries **only** on reactive Hyprland monitor/geometry change signals (watching `Quickshell.screens` / `Hyprland.monitors` dimensions) or after an IPC action. Never runs a periodic polling timer.
+  - Queries `hyprctl -j notch status` once on startup, then re-queries **only** on reactive Hyprland monitor/geometry change signals (watching `Quickshell.screens` dimensions) or after an IPC action. Never runs a periodic polling timer.
 - **IPC target (`ShellIpc { target: "ironsidexxvi.notch" }`)**:
-  - `toggle()` -> runs toggle, returns `"hidden"` / `"shown"` / error
-  - `hide()` -> switches to notch-free mode
-  - `show()` -> switches to full mode
+  - `toggle()` -> runs toggle (returns `"not_fullscreen"` outside fullscreen, `"unsupported"` on non-cutout hardware)
+  - `hide()` -> enables notch-free mode in fullscreen
+  - `show()` -> restores full panel mode
   - `status()` -> returns JSON status string
   - `ping()` -> `"ok"`
 - **Native Omarchy OSD Feedback:**
-  - When `notchHidden` transitions (and `showOsd` is true), fires a crisp native Omarchy OSD pill via `omarchy-shell -q osd show '<json>'` (e.g., `"Notch hidden · 16:10"` vs `"Full display"`). No progress bar (`hasProgress: false`), short duration (~1000ms), localized via `i18n/en.json`.
+  - Fires a crisp native Omarchy OSD pill via `omarchy-shell -q osd show '<json>'` (`"Notch hidden · 16:10"` vs `"Full display"`) only when the user's sticky `enabled` setting changes (never on automatic enter/exit fullscreen transitions).
+  - All dynamic strings passed to shared sinks (OSD, notifications) are sanitized through `Model.sanitizePlainText(...)` with unit tests for markup-shaped payloads (`<img src=...>`, `<b>`, etc.).
+  - All user-visible strings live in `i18n/en.json` and are read via `Commons.Translations`.
 - **ABI Drift Detection:**
-  - If `hyprctl -j notch status` fails because `omarchy-notch-hypr.so` is not loaded (e.g., right after a Hyprland package upgrade), `Service.qml` records `pluginLoaded: false` and can send a single non-spammy desktop notification prompting `omarchy-notch rebuild`.
-
-#### 4.2.3 `BarWidget.qml` (Optional Bar / Tray Widget)
-
-- Extends `BarWidget`, uses `WidgetButton` + `PopupCard` (`qs.Ui`) and `Commons.Color` (`import qs.Commons as Commons`).
-- **Auto-hide when unsupported:** When `hideWhenUnsupported` is true and no notched display is detected, collapses cleanly (`visible: false`, `implicitWidth: 0`).
-- **Visual states:**
-  - Uses Material Design Nerd Font (`md-*`) glyphs verified via `omarchy agent look plugin .`:
-    - **Full panel (notch shown):** subtle monitor/fullscreen-style glyph, normal bar ink color (`active: false`).
-    - **Notch-free (notch hidden):** distinct cropped/16:10 monitor glyph, highlighted state (`active: true` or accent styling) so the user can tell at a glance that notch-free mode is active.
-- **Interactions:**
-  - **Left click:** Instant toggle (`full` ↔ `notch-free`).
-  - **Right click:** Opens `PopupCard` showing:
-    - Current mode badge (`Notch-free (16:10)` vs `Full panel`)
-    - Physical & logical resolution (`3024×1890` / `1512×945` vs `3024×1964` / `1512×982`)
-    - Notch band status (`74 px hardware off` vs `Active`)
-    - Color & refresh summary (`120 Hz · 10-bit HDR`)
-    - Quick action buttons: **Toggle Mode**, and (if ABI mismatch detected) **Rebuild Plugin**.
-- **UI Safety & Motion:**
-  - All plugin text uses `PlainText.qml` (`Text.PlainText`).
-  - All dynamic strings passed to shared components (tooltips, OSD, notifications) are sanitized through `Model.sanitizePlainText(...)` with unit tests for markup-shaped payloads (`<img src=...>`, `<b>`, etc.).
-  - Every animation duration uses `Style.duration(ms)` and `Style.easeOut` / `Easing.OutCubic`.
-  - All user-visible strings live in `i18n/en.json` and read via `Commons.Translations`; numbers formatted with `Commons.I18n.formatNumber(...)`.
+  - If `hyprctl -j notch status` fails because `omarchy-notch-hypr.so` is not loaded (e.g., right after a Hyprland package upgrade), `Service.qml` verifies both the installed `.so` and `/sys/class/drm/card*-eDP-*/notch` exist before sending a single non-spammy desktop notification prompting `omarchy-notch rebuild`.
 
 ---
 
