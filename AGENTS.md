@@ -20,10 +20,10 @@ Start by reading [`SPEC.md`](SPEC.md) in full before writing code. It documents 
 
 1. **No root at runtime:** Normal `toggle` / `hide` / `show` / `status` must never invoke `sudo` or `pkexec`, and must never write `/sys/class/drm/.../notch`.
 2. **No Hyprland `modeline` string for switching:** Hyprland 0.57.2's `Parser.cpp` truncates floating-point MHz clocks into `uint32_t` before multiplying by 1000, which fails `appledrm`'s exact-clock `dcp_notch_mode_known()` check. Always construct the exact `drmModeModeInfo` in C++ (`clock` preserved in kHz) inside `hypr-plugin/`.
-3. **Zero hardcoding of resolutions or notch heights:** Always read `notch_rows` dynamically from sysfs (`cutout_geometry`) / device-tree (`apple,notch-height`) / `display-cutouts.json` and derive the twin mode from the monitor's live `SOutputMode::modeInfo`.
+3. **Zero hardcoding of resolutions or notch/island heights:** Always read `notch_rows` dynamically from sysfs (`cutout_geometry`) / device-tree (`apple,notch-height`) / Omarchy's `/usr/share/omarchy-platform/display-cutouts.json` (16:10 hardware band fallback, gated behind kernel `notch` sysfs) and derive the twin mode from the monitor's live `SOutputMode::modeInfo`.
 4. **Preserve display capabilities:** Never drop `bitdepth=10`, `cm=hdr`/`dp3`/`edid`, `vrr`, transform, or multi-monitor positions. Preserve and restore user scale cleanly without triggering Hyprland's invalid-scale warning toast.
-5. **Qt 6.12 & QML UI safety:** Qualify `qs.Commons` (`Commons.Color.*`), use `Text.PlainText` / `PlainText.qml` for all plugin text, use `Style.duration(ms)` for animations, keep all user-facing strings in `i18n/en.json`, and neutralize markup before passing dynamic strings to shared sinks.
-6. **Non-Apple / non-notch safety:** On machines without a notched Apple panel, the plugin and CLI must degrade gracefully (clear status message, zero crashes, zero bar clutter).
+5. **Qt 6.12 & QML UI safety:** Qualify `qs.Commons` (`Commons.Translations`, etc.), keep all user-facing strings in `i18n/en.json`, and neutralize markup (`Model.sanitizePlainText`) before passing dynamic strings to shared sinks (OSD / notifications).
+6. **Non-Apple / non-cutout safety:** On machines without a supported Apple notch or Dynamic Island panel, the plugin and CLI must degrade gracefully (clear status message, zero crashes, zero monitor changes, zero notifications).
 
 ## Verification Commands
 

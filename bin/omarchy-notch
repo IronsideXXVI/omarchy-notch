@@ -37,6 +37,11 @@ resolve_source_dir() {
     fi
   fi
 
+  if [[ -f "${SHARE_DIR}/src/hypr-plugin/CMakeLists.txt" && -x "${SHARE_DIR}/src/tools/build-hypr-plugin.sh" ]]; then
+    printf '%s' "${SHARE_DIR}/src"
+    return 0
+  fi
+
   return 1
 }
 
@@ -276,11 +281,15 @@ cmd_doctor() {
     if [[ -r "$cutout_path" ]]; then
       echo "[OK]   Hardware cutout_geometry: $(cat "$cutout_path")"
     else
-      echo "[WARN] cutout_geometry not readable at ${cutout_path} (will fall back to device-tree)"
+      echo "[WARN] cutout_geometry not readable at ${cutout_path} (will fall back to device-tree / platform cutouts)"
     fi
   else
-    echo "[WARN] No Apple Silicon appledrm notch sysfs found under ${SYS_DRM}/card*-eDP-*/notch"
+    echo "[WARN] No Apple Silicon appledrm notch/island sysfs found under ${SYS_DRM}/card*-eDP-*/notch"
     unsupported_hw=1
+  fi
+
+  if [[ -r "/usr/share/omarchy-platform/display-cutouts.json" ]]; then
+    echo "[OK]   Omarchy platform cutouts catalog: /usr/share/omarchy-platform/display-cutouts.json"
   fi
 
   # 2. Installed .so & ABI match
@@ -396,11 +405,53 @@ cmd_install() {
 
 cmd_uninstall() {
   local src_dir
-  if src_dir="$(resolve_source_dir)"; then
+  if src_dir="$(resolve_source_dir)" && [[ -x "${src_dir}/tools/uninstall.sh" ]]; then
     exec "${src_dir}/tools/uninstall.sh" "$@"
   fi
-  echo "omarchy-notch: cannot locate tools/uninstall.sh" >&2
-  exit 1
+
+  # Self-contained fallback when the original cloned repository has been deleted.
+  local bin_dir="${XDG_BIN_HOME:-$HOME/.local/bin}"
+
+  if command -v "${HYPRCTL}" >/dev/null 2>&1 && "${HYPRCTL}" version -j >/dev/null 2>&1; then
+    if "${HYPRCTL}" plugin list 2>/dev/null | grep -q 'Plugin omarchy-notch'; then
+      "${HYPRCTL}" notch show >/dev/null 2>&1 || true
+      "${HYPRCTL}" plugin unload "${SO_PATH}" >/dev/null 2>&1 || true
+      echo "[omarchy-notch] Restored full mode and unloaded Hyprland plugin"
+    fi
+  fi
+
+  local omarchy_cmd="${OMARCHY_NOTCH_OMARCHY_CMD:-omarchy}"
+  local omarchy_shell_cmd="${OMARCHY_NOTCH_SHELL_CMD:-omarchy-shell}"
+
+  if command -v "${omarchy_cmd}" >/dev/null 2>&1; then
+    "${omarchy_cmd}" plugin disable ironsidexxvi.notch >/dev/null 2>&1 || true
+  fi
+
+  local hyprland_lua="${HYPR_DIR}/hyprland.lua"
+  if [[ -f "${hyprland_lua}" ]] && grep -q 'require("hypr\.notch")' "${hyprland_lua}"; then
+    cp "${hyprland_lua}" "${hyprland_lua}.bak.$(date +%s)"
+    grep -v -E '^(require\("hypr\.notch"\)|-- Omarchy Notch: Apple Silicon hardware notch-free display mode)$' "${hyprland_lua}" > "${hyprland_lua}.tmp"
+    mv -f "${hyprland_lua}.tmp" "${hyprland_lua}"
+    echo "[omarchy-notch] Removed require(\"hypr.notch\") from ${hyprland_lua}"
+  fi
+  rm -f "${HYPR_DIR}/notch.lua"
+
+  local bindings_lua="${HYPR_DIR}/bindings.lua"
+  if [[ -f "${bindings_lua}" ]] && grep -q 'omarchy-notch toggle' "${bindings_lua}"; then
+    cp "${bindings_lua}" "${bindings_lua}.bak.$(date +%s)"
+    grep -v -E '^(-- Display Notch toggle \(fullscreen only\)|o\.bind\("SUPER \+ ALT \+ N", "Toggle display notch", "omarchy-notch toggle"\))$' "${bindings_lua}" > "${bindings_lua}.tmp"
+    mv -f "${bindings_lua}.tmp" "${bindings_lua}"
+    echo "[omarchy-notch] Removed omarchy-notch keybinding from ${bindings_lua}"
+  fi
+
+  rm -f "${bin_dir}/omarchy-notch"
+  rm -rf "${SHARE_DIR}" "${STATE_DIR}" "${PLUGIN_DIR}"
+
+  if command -v "${omarchy_shell_cmd}" >/dev/null 2>&1; then
+    "${omarchy_shell_cmd}" shell reloadPlugins >/dev/null 2>&1 || true
+  fi
+
+  echo "[omarchy-notch] Uninstalled cleanly."
 }
 
 main() {

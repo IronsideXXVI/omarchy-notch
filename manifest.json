@@ -4,7 +4,7 @@
   "name": "Display Notch",
   "version": "1.0.0",
   "author": "IronsideXXVI",
-  "description": "Toggle Apple Silicon hardware notch-free display mode in fullscreen",
+  "description": "Toggle Apple Silicon hardware notch/island-free display mode in fullscreen",
   "kinds": ["service"],
   "entryPoints": {
     "service": "Service.qml"
