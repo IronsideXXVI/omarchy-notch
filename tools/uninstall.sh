@@ -22,7 +22,7 @@ if command -v omarchy >/dev/null 2>&1; then
   omarchy plugin disable ironsidexxvi.notch >/dev/null 2>&1 || true
 fi
 
-# 3. Remove Hyprland loader & hyprland.lua require line
+# 3. Remove Hyprland loader, hyprland.lua require line, and optional keybinding
 HYPRLAND_LUA="${HYPR_DIR}/hyprland.lua"
 if [[ -f "${HYPRLAND_LUA}" ]] && grep -q 'require("hypr\.notch")' "${HYPRLAND_LUA}"; then
   cp "${HYPRLAND_LUA}" "${HYPRLAND_LUA}.bak.$(date +%s)"
@@ -32,7 +32,15 @@ if [[ -f "${HYPRLAND_LUA}" ]] && grep -q 'require("hypr\.notch")' "${HYPRLAND_LU
 fi
 rm -f "${HYPR_DIR}/notch.lua"
 
-# 4. Remove CLI, data, state, and shell plugin copy
+BINDINGS_LUA="${HYPR_DIR}/bindings.lua"
+if [[ -f "${BINDINGS_LUA}" ]] && grep -q 'omarchy-notch toggle' "${BINDINGS_LUA}"; then
+  cp "${BINDINGS_LUA}" "${BINDINGS_LUA}.bak.$(date +%s)"
+  grep -v -E '^(-- Display Notch toggle \(fullscreen only\)|o\.bind\("SUPER \+ ALT \+ N", "Toggle display notch", "omarchy-notch toggle"\))$' "${BINDINGS_LUA}" > "${BINDINGS_LUA}.tmp"
+  mv -f "${BINDINGS_LUA}.tmp" "${BINDINGS_LUA}"
+  echo "[omarchy-notch] Removed omarchy-notch keybinding from ${BINDINGS_LUA}"
+fi
+
+# 4. Remove CLI, data, staged sources, state, and shell plugin copy
 rm -f "${BIN_DIR}/omarchy-notch"
 rm -rf "${SHARE_DIR}" "${STATE_DIR}" "${PLUGIN_DIR}"
 

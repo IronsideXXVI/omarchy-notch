@@ -141,21 +141,33 @@ bool ensureTwinModesForMonitor(const PHLMONITOR& monitor) {
     if (!isEligibleInternalDrmMonitor(monitor))
         return false;
 
-    const auto detection = detectNotchRows(monitor->m_name);
-    if (!detection.supported || detection.notchRows == 0)
-        return false;
-
     auto& modes = monitor->m_output->modes;
     if (modes.empty())
         return false;
 
-    uint32_t expectedFullHeight = detection.panelHeight;
-    if (expectedFullHeight == 0) {
-        for (const auto& mode : modes) {
-            if (mode && mode->modeInfo.has_value() && mode->modeInfo->vdisplay > expectedFullHeight)
-                expectedFullHeight = mode->modeInfo->vdisplay;
+    uint32_t hintPanelWidth  = 0;
+    uint32_t hintPanelHeight = 0;
+    for (const auto& mode : modes) {
+        if (!mode || !mode->modeInfo.has_value())
+            continue;
+        if (mode->modeInfo->vdisplay > hintPanelHeight ||
+            (mode->modeInfo->vdisplay == hintPanelHeight && mode->preferred)) {
+            hintPanelWidth  = mode->modeInfo->hdisplay;
+            hintPanelHeight = mode->modeInfo->vdisplay;
         }
     }
+
+    const auto detection = detectNotchRows(
+        monitor->m_name,
+        "/sys",
+        "/proc",
+        "/usr/share/omarchy-platform/display-cutouts.json",
+        hintPanelWidth,
+        hintPanelHeight);
+    if (!detection.supported || detection.notchRows == 0)
+        return false;
+
+    uint32_t expectedFullHeight = detection.panelHeight > 0 ? detection.panelHeight : hintPanelHeight;
 
     if (expectedFullHeight <= detection.notchRows)
         return false;

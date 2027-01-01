@@ -86,6 +86,27 @@ void testParseCutoutGeometry() {
         CHECK(g->notchRows == 64);
     }
 
+    // 14-inch PROLED XDR MacBook Pro with Dynamic Island (y > 0, topRadius > 0)
+    {
+        auto g = parseCutoutGeometry("3024 1986 1352 16 320 64 32 32 96\n");
+        CHECK(g.has_value());
+        CHECK(g->panelWidth == 3024);
+        CHECK(g->panelHeight == 1986);
+        CHECK(g->y == 16);
+        CHECK(g->topRadius == 32);
+        CHECK(g->bottomRadius == 32);
+        CHECK(g->notchRows == 96);
+    }
+
+    // 16-inch PROLED XDR MacBook Pro with Dynamic Island
+    {
+        auto g = parseCutoutGeometry("3472 2266 1576 16 320 64 32 32 96");
+        CHECK(g.has_value());
+        CHECK(g->panelWidth == 3472);
+        CHECK(g->panelHeight == 2266);
+        CHECK(g->notchRows == 96);
+    }
+
     // Malformed / edge cases
     CHECK(!parseCutoutGeometry("").has_value());
     CHECK(!parseCutoutGeometry("3024 1964 1328 0 368 63 0 20").has_value());
@@ -250,6 +271,89 @@ void testDetectNotchRowsMockSysfs() {
         auto res = detectNotchRows("../etc/passwd", tmpRoot / "case1" / "sys", tmpRoot / "case1" / "proc");
         CHECK(!res.supported);
         CHECK(res.reason == "invalid_connector");
+    }
+
+    // 5. Omarchy /usr/share/omarchy-platform/display-cutouts.json Priority 3 fallback
+    //    (covers all 6 MacBook notch + Dynamic Island panels when cutout_geometry & DT are absent)
+    {
+        const auto sysRoot     = tmpRoot / "case5" / "sys";
+        const auto procRoot    = tmpRoot / "case5" / "proc";
+        const auto connDir     = sysRoot / "class" / "drm" / "card1-eDP-1";
+        const auto cutoutsPath = tmpRoot / "case5" / "display-cutouts.json";
+        fs::create_directories(connDir);
+        {
+            std::ofstream(connDir / "notch") << "shown\n";
+            std::ofstream(cutoutsPath) << R"({
+              "panels": [
+                { "connector": "eDP", "width": 3024, "height": 1964, "top": 64 },
+                { "connector": "eDP", "width": 3024, "height": 1986, "top": 96 },
+                { "connector": "eDP", "width": 3456, "height": 2234, "top": 64 },
+                { "connector": "eDP", "width": 3472, "height": 2266, "top": 96 },
+                { "connector": "eDP", "width": 2560, "height": 1664, "top": 56, "cutoutWidth": 320 },
+                { "connector": "eDP", "width": 2880, "height": 1864, "top": 56 }
+              ]
+            })";
+        }
+
+        // 14" Pro notch: top=64 -> hardware 16:10 band = 74
+        {
+            auto res = detectNotchRows("eDP-1", sysRoot, procRoot, cutoutsPath, 3024, 1964);
+            CHECK(res.supported);
+            CHECK(res.notchRows == 74);
+            CHECK(res.source == "platform_display_cutouts");
+        }
+
+        // 14" PROLED XDR Island: top=96 -> hardware 16:10 band = 96
+        {
+            auto res = detectNotchRows("eDP-1", sysRoot, procRoot, cutoutsPath, 3024, 1986);
+            CHECK(res.supported);
+            CHECK(res.notchRows == 96);
+            CHECK(res.panelWidth == 3024);
+            CHECK(res.panelHeight == 1986);
+            CHECK(res.source == "platform_display_cutouts");
+        }
+
+        // 16" Pro notch: top=64 -> hardware 16:10 band = 74
+        {
+            auto res = detectNotchRows("eDP-1", sysRoot, procRoot, cutoutsPath, 3456, 2234);
+            CHECK(res.supported);
+            CHECK(res.notchRows == 74);
+        }
+
+        // 16" PROLED XDR Island: top=96 -> hardware 16:10 band = 96
+        {
+            auto res = detectNotchRows("eDP-1", sysRoot, procRoot, cutoutsPath, 3472, 2266);
+            CHECK(res.supported);
+            CHECK(res.notchRows == 96);
+        }
+
+        // 13" Air notch (with extra cutoutWidth field): top=56 -> hardware 16:10 band = 64
+        {
+            auto res = detectNotchRows("eDP-1", sysRoot, procRoot, cutoutsPath, 2560, 1664);
+            CHECK(res.supported);
+            CHECK(res.notchRows == 64);
+        }
+
+        // 15" Air notch: top=56 -> hardware 16:10 band = 64
+        {
+            auto res = detectNotchRows("eDP-1", sysRoot, procRoot, cutoutsPath, 2880, 1864);
+            CHECK(res.supported);
+            CHECK(res.notchRows == 64);
+        }
+
+        // External connector MUST NOT match eDP panel entries
+        {
+            auto matched = matchPlatformCutoutPanel("DP-1", 3024, 1964, cutoutsPath);
+            CHECK(!matched.has_value());
+        }
+
+        // Without kernel notch sysfs, display-cutouts.json MUST NOT falsely claim support
+        {
+            const auto nonAppleSys = tmpRoot / "case3" / "sys";
+            auto res = detectNotchRows("eDP-1", nonAppleSys, procRoot, cutoutsPath, 3024, 1964);
+            CHECK(!res.supported);
+            CHECK(res.reason == "unsupported_kernel_or_panel");
+        }
     }
 
     fs::remove_all(tmpRoot);

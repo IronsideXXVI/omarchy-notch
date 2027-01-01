@@ -229,6 +229,64 @@ assert_contains "omarchy-notch 1.0.0" "$out" "version output"
 out="$("${CLI}" --help)"
 assert_contains "Usage: omarchy-notch" "$out" "help output"
 
+# Test 14: Self-contained uninstall works even when source repo is absent,
+# and removes both hyprland.lua require line and bindings.lua keybind.
+UNINSTALL_SANDBOX="${TMP_DIR}/uninstall-sandbox"
+mkdir -p \
+  "${UNINSTALL_SANDBOX}/bin" \
+  "${UNINSTALL_SANDBOX}/share/omarchy-notch" \
+  "${UNINSTALL_SANDBOX}/state/omarchy-notch" \
+  "${UNINSTALL_SANDBOX}/hypr" \
+  "${UNINSTALL_SANDBOX}/plugin"
+
+cp "${CLI}" "${UNINSTALL_SANDBOX}/bin/omarchy-notch"
+chmod +x "${UNINSTALL_SANDBOX}/bin/omarchy-notch"
+touch "${UNINSTALL_SANDBOX}/share/omarchy-notch/omarchy-notch-hypr.so"
+touch "${UNINSTALL_SANDBOX}/state/omarchy-notch/state.json"
+touch "${UNINSTALL_SANDBOX}/hypr/notch.lua"
+touch "${UNINSTALL_SANDBOX}/plugin/manifest.json"
+cat > "${UNINSTALL_SANDBOX}/hypr/hyprland.lua" <<'LUA'
+require("default.hypr.omarchy")
+
+-- Omarchy Notch: Apple Silicon hardware notch-free display mode
+require("hypr.notch")
+LUA
+cat > "${UNINSTALL_SANDBOX}/hypr/bindings.lua" <<'LUA'
+o.bind("SUPER + RETURN", "Terminal", "xdg-terminal-exec")
+
+-- Display Notch toggle (fullscreen only)
+o.bind("SUPER + ALT + N", "Toggle display notch", "omarchy-notch toggle")
+LUA
+
+# Provide a mock hyprctl that handles `notch show` and `plugin unload`
+UNINSTALL_HYPRCTL="${UNINSTALL_SANDBOX}/mock-hyprctl"
+cat > "${UNINSTALL_HYPRCTL}" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "${UNINSTALL_HYPRCTL}"
+
+out="$(
+  OMARCHY_NOTCH_HYPRCTL="${UNINSTALL_HYPRCTL}" \
+  OMARCHY_NOTCH_OMARCHY_CMD="true" \
+  OMARCHY_NOTCH_SHELL_CMD="true" \
+  XDG_BIN_HOME="${UNINSTALL_SANDBOX}/bin" \
+  OMARCHY_NOTCH_SHARE_DIR="${UNINSTALL_SANDBOX}/share/omarchy-notch" \
+  OMARCHY_NOTCH_STATE_DIR="${UNINSTALL_SANDBOX}/state/omarchy-notch" \
+  OMARCHY_NOTCH_HYPR_DIR="${UNINSTALL_SANDBOX}/hypr" \
+  OMARCHY_NOTCH_PLUGIN_DIR="${UNINSTALL_SANDBOX}/plugin" \
+  "${UNINSTALL_SANDBOX}/bin/omarchy-notch" uninstall
+)"
+assert_contains "Uninstalled cleanly." "$out" "standalone uninstall output"
+assert_eq "0" "$(test -e "${UNINSTALL_SANDBOX}/bin/omarchy-notch" && echo 1 || echo 0)" "standalone uninstall removes CLI"
+assert_eq "0" "$(test -e "${UNINSTALL_SANDBOX}/share/omarchy-notch" && echo 1 || echo 0)" "standalone uninstall removes share dir"
+assert_eq "0" "$(test -e "${UNINSTALL_SANDBOX}/state/omarchy-notch" && echo 1 || echo 0)" "standalone uninstall removes state dir"
+assert_eq "0" "$(test -e "${UNINSTALL_SANDBOX}/hypr/notch.lua" && echo 1 || echo 0)" "standalone uninstall removes notch.lua"
+assert_eq "0" "$(test -e "${UNINSTALL_SANDBOX}/plugin" && echo 1 || echo 0)" "standalone uninstall removes shell plugin"
+assert_eq "0" "$(grep -c 'hypr\.notch' "${UNINSTALL_SANDBOX}/hypr/hyprland.lua" || true)" "standalone uninstall removes require(hypr.notch)"
+assert_eq "0" "$(grep -c 'omarchy-notch toggle' "${UNINSTALL_SANDBOX}/hypr/bindings.lua" || true)" "standalone uninstall removes keybind"
+assert_contains "Terminal" "$(cat "${UNINSTALL_SANDBOX}/hypr/bindings.lua")" "standalone uninstall preserves other bindings"
+
 echo "CLI tests: ${PASS} passed, ${FAIL} failed."
 if [[ "${FAIL}" -gt 0 ]]; then
   exit 1

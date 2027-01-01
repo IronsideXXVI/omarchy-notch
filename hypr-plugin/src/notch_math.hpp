@@ -33,6 +33,13 @@ struct CutoutGeometry {
     uint32_t notchRows    = 0;
 };
 
+struct PlatformCutoutPanel {
+    std::string connector;
+    uint32_t    width  = 0;
+    uint32_t    height = 0;
+    uint32_t    top    = 0;
+};
+
 struct NotchDetectionResult {
     bool        supported   = false;
     uint32_t    notchRows   = 0;
@@ -231,9 +238,254 @@ inline std::optional<uint32_t> readDeviceTreeNotchHeight(const std::filesystem::
     return std::nullopt;
 }
 
-inline NotchDetectionResult detectNotchRows(const std::string&           connectorName,
-                                            const std::filesystem::path& sysRoot  = "/sys",
-                                            const std::filesystem::path& procRoot = "/proc") {
+inline std::vector<PlatformCutoutPanel> parseDisplayCutoutsJson(std::string_view jsonText) {
+    std::vector<PlatformCutoutPanel> panels;
+
+    const size_t panelsKey = jsonText.find("\"panels\"");
+    if (panelsKey == std::string_view::npos)
+        return panels;
+
+    const size_t arrStart = jsonText.find('[', panelsKey + 8);
+    if (arrStart == std::string_view::npos)
+        return panels;
+
+    size_t pos = arrStart + 1;
+
+    auto skipWs = [&](size_t& p) {
+        while (p < jsonText.size() && std::isspace(static_cast<unsigned char>(jsonText[p])))
+            ++p;
+    };
+
+    auto parseString = [&](size_t& p, std::string& out) -> bool {
+        skipWs(p);
+        if (p >= jsonText.size() || jsonText[p] != '"')
+            return false;
+        ++p;
+        out.clear();
+        while (p < jsonText.size()) {
+            char c = jsonText[p++];
+            if (c == '\\') {
+                if (p >= jsonText.size())
+                    return false;
+                char esc = jsonText[p++];
+                switch (esc) {
+                    case '"':  out.push_back('"'); break;
+                    case '\\': out.push_back('\\'); break;
+                    case '/':  out.push_back('/'); break;
+                    case 'n':  out.push_back('\n'); break;
+                    case 'r':  out.push_back('\r'); break;
+                    case 't':  out.push_back('\t'); break;
+                    default:   out.push_back(esc); break;
+                }
+                continue;
+            }
+            if (c == '"')
+                return true;
+            out.push_back(c);
+        }
+        return false;
+    };
+
+    auto skipValue = [&](size_t& p) -> bool {
+        skipWs(p);
+        if (p >= jsonText.size())
+            return false;
+        char c = jsonText[p];
+        if (c == '"') {
+            std::string dummy;
+            return parseString(p, dummy);
+        }
+        if (c == '{' || c == '[') {
+            char open  = c;
+            char close = (c == '{') ? '}' : ']';
+            int  depth = 0;
+            bool inStr = false;
+            while (p < jsonText.size()) {
+                char cur = jsonText[p++];
+                if (inStr) {
+                    if (cur == '\\' && p < jsonText.size())
+                        ++p;
+                    else if (cur == '"')
+                        inStr = false;
+                    continue;
+                }
+                if (cur == '"') {
+                    inStr = true;
+                } else if (cur == open) {
+                    ++depth;
+                } else if (cur == close) {
+                    --depth;
+                    if (depth == 0)
+                        return true;
+                }
+            }
+            return false;
+        }
+        size_t start = p;
+        while (p < jsonText.size() && jsonText[p] != ',' && jsonText[p] != '}' && jsonText[p] != ']' &&
+               !std::isspace(static_cast<unsigned char>(jsonText[p]))) {
+            ++p;
+        }
+        return p > start;
+    };
+
+    while (pos < jsonText.size()) {
+        skipWs(pos);
+        if (pos >= jsonText.size() || jsonText[pos] == ']')
+            break;
+        if (jsonText[pos] == ',') {
+            ++pos;
+            continue;
+        }
+        if (jsonText[pos] != '{') {
+            if (!skipValue(pos))
+                break;
+            continue;
+        }
+
+        ++pos; // consume '{'
+        PlatformCutoutPanel panel;
+        bool                validObj = true;
+
+        while (pos < jsonText.size()) {
+            skipWs(pos);
+            if (pos >= jsonText.size()) {
+                validObj = false;
+                break;
+            }
+            if (jsonText[pos] == '}') {
+                ++pos;
+                break;
+            }
+            if (jsonText[pos] == ',') {
+                ++pos;
+                continue;
+            }
+
+            std::string key;
+            if (!parseString(pos, key)) {
+                validObj = false;
+                break;
+            }
+            skipWs(pos);
+            if (pos >= jsonText.size() || jsonText[pos] != ':') {
+                validObj = false;
+                break;
+            }
+            ++pos;
+            skipWs(pos);
+
+            if (key == "connector") {
+                if (!parseString(pos, panel.connector)) {
+                    validObj = false;
+                    break;
+                }
+            } else if (key == "width" || key == "height" || key == "top") {
+                size_t start = pos;
+                while (pos < jsonText.size() && jsonText[pos] != ',' && jsonText[pos] != '}' &&
+                       !std::isspace(static_cast<unsigned char>(jsonText[pos]))) {
+                    ++pos;
+                }
+                uint32_t val = 0;
+                if (!parseStrictUint32(jsonText.substr(start, pos - start), val)) {
+                    validObj = false;
+                    // Skip remainder of object safely
+                    int depth = 1;
+                    bool inStr = false;
+                    while (pos < jsonText.size() && depth > 0) {
+                        char cur = jsonText[pos++];
+                        if (inStr) {
+                            if (cur == '\\' && pos < jsonText.size())
+                                ++pos;
+                            else if (cur == '"')
+                                inStr = false;
+                        } else if (cur == '"') {
+                            inStr = true;
+                        } else if (cur == '{') {
+                            ++depth;
+                        } else if (cur == '}') {
+                            --depth;
+                        }
+                    }
+                    break;
+                }
+                if (key == "width")
+                    panel.width = val;
+                else if (key == "height")
+                    panel.height = val;
+                else
+                    panel.top = val;
+            } else {
+                if (!skipValue(pos)) {
+                    validObj = false;
+                    break;
+                }
+            }
+        }
+
+        if (validObj && !panel.connector.empty() && panel.width > 0 && panel.height > 0 &&
+            panel.top > 0 && panel.top < panel.height) {
+            panels.push_back(std::move(panel));
+        }
+    }
+
+    return panels;
+}
+
+// Omarchy's /usr/share/omarchy-platform/display-cutouts.json records each panel's
+// physical top-bar cutout clearance (`top`, e.g. 64 on 14"/16" Mini-LED Pro, 56 on
+// Air, 96 on PROLED XDR Island Pro). Apple DCP's hardware notch-free scanout twin is
+// always the exact 16:10 region below the notch/island (e.g. 74 on 14"/16" Pro, 64
+// on 13"/15" Air, 96 on 14"/16" Island Pro). Derive that exact band when a panel is
+// 16:10 below the cutout, falling back to `top` otherwise.
+inline uint32_t deriveHardwareNotchRowsFromPanel(const PlatformCutoutPanel& panel) {
+    if (panel.width == 0 || panel.height == 0 || panel.top == 0 || panel.top >= panel.height)
+        return 0;
+
+    if ((static_cast<uint64_t>(panel.width) * 10u) % 16u == 0u) {
+        const uint32_t sixteenTenHeight = static_cast<uint32_t>((static_cast<uint64_t>(panel.width) * 10u) / 16u);
+        if (panel.height > sixteenTenHeight) {
+            const uint32_t bandRows = panel.height - sixteenTenHeight;
+            if (bandRows >= panel.top && bandRows < panel.height)
+                return bandRows;
+        }
+    }
+
+    return panel.top;
+}
+
+inline std::optional<PlatformCutoutPanel> matchPlatformCutoutPanel(
+    const std::string&           connectorName,
+    uint32_t                     panelWidth,
+    uint32_t                     panelHeight,
+    const std::filesystem::path& cutoutsJsonPath = "/usr/share/omarchy-platform/display-cutouts.json") {
+    if (!isValidConnectorName(connectorName) || panelWidth == 0 || panelHeight == 0)
+        return std::nullopt;
+
+    auto content = readTextFile(cutoutsJsonPath);
+    if (!content.has_value())
+        return std::nullopt;
+
+    const auto panels = parseDisplayCutoutsJson(*content);
+    for (const auto& panel : panels) {
+        if (connectorName.rfind(panel.connector, 0) != 0)
+            continue;
+        const int64_t dw = std::abs(static_cast<int64_t>(panelWidth) - static_cast<int64_t>(panel.width));
+        const int64_t dh = std::abs(static_cast<int64_t>(panelHeight) - static_cast<int64_t>(panel.height));
+        if (dw <= 4 && dh <= 4)
+            return panel;
+    }
+
+    return std::nullopt;
+}
+
+inline NotchDetectionResult detectNotchRows(
+    const std::string&           connectorName,
+    const std::filesystem::path& sysRoot         = "/sys",
+    const std::filesystem::path& procRoot        = "/proc",
+    const std::filesystem::path& cutoutsJsonPath = "/usr/share/omarchy-platform/display-cutouts.json",
+    uint32_t                     hintPanelWidth  = 0,
+    uint32_t                     hintPanelHeight = 0) {
     NotchDetectionResult result;
 
     if (!isValidConnectorName(connectorName)) {
@@ -255,7 +507,7 @@ inline NotchDetectionResult detectNotchRows(const std::string&           connect
         return result;
     }
 
-    // Priority 1: world-readable cutout_geometry sysfs attribute
+    // Priority 1: world-readable cutout_geometry sysfs attribute (notches & Dynamic Islands)
     const auto cutoutFile = *connectorDir / "cutout_geometry";
     if (auto content = readTextFile(cutoutFile); content.has_value()) {
         if (auto geom = parseCutoutGeometry(*content); geom.has_value()) {
@@ -274,6 +526,21 @@ inline NotchDetectionResult detectNotchRows(const std::string&           connect
         result.notchRows = *dtRows;
         result.source    = "device_tree";
         return result;
+    }
+
+    // Priority 3: Omarchy platform cutout catalog (/usr/share/omarchy-platform/display-cutouts.json)
+    // Only consulted after confirming kernel appledrm notch sysfs support above.
+    if (auto panel = matchPlatformCutoutPanel(connectorName, hintPanelWidth, hintPanelHeight, cutoutsJsonPath);
+        panel.has_value()) {
+        const uint32_t derivedRows = deriveHardwareNotchRowsFromPanel(*panel);
+        if (derivedRows > 0 && derivedRows < panel->height) {
+            result.supported   = true;
+            result.notchRows   = derivedRows;
+            result.panelWidth  = panel->width;
+            result.panelHeight = panel->height;
+            result.source      = "platform_display_cutouts";
+            return result;
+        }
     }
 
     result.reason = "notch_geometry_unavailable";
